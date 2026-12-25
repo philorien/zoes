@@ -4,6 +4,7 @@ mod golden;
 
 pub mod automations;
 pub mod boat;
+pub mod bot_chat;
 pub mod bots;
 pub mod browser;
 pub mod catalogs;
@@ -215,6 +216,7 @@ impl Agents {
             if !caps.iter().any(|c| c == BOTS_CAP) {
                 self.bots.drop_from(host);
             }
+            self.bots.relinked(host);
         }
         let lineage = matches!(ev, Event::Agents(_) | Event::Agent(_) | Event::Delegations { .. } | Event::Delegated { .. });
         match ev {
@@ -537,12 +539,12 @@ impl Agents {
         self.locals.retain(|l| l.id != id);
     }
 
-    /// pocketd keeps the Board and takes its messages.
     /// Whether any pocketd has listed its bots.
     pub fn bots_offered(&self) -> bool {
         self.bots.any()
     }
 
+    /// pocketd keeps the Board and takes its messages.
     pub fn board_offered(&self) -> bool {
         self.caps.iter().any(|c| c == BOARD_CAP)
     }

@@ -217,6 +217,11 @@ pub fn merge_argv(number: u32, method: Method) -> Vec<String> {
     vec!["gh".into(), "pr".into(), "merge".into(), number.to_string(), flag.into()]
 }
 
+/// Approves PR `number`, which GitHub refuses from whoever opened it.
+pub fn approve_argv(number: u32) -> Vec<String> {
+    vec!["gh".into(), "pr".into(), "review".into(), number.to_string(), "--approve".into()]
+}
+
 pub fn ready_argv(number: u32) -> Vec<String> {
     vec!["gh".into(), "pr".into(), "ready".into(), number.to_string()]
 }
@@ -394,6 +399,16 @@ impl Pr {
             _ if self.blocked => Gate::Blocked,
             _ => Gate::Ready,
         }
+    }
+
+    /// Whether `login`'s latest review approves it.
+    pub fn approved_by(&self, login: &str) -> bool {
+        self.reviews.iter().any(|(who, verdict)| who.eq_ignore_ascii_case(login) && *verdict == Review::Approved)
+    }
+
+    /// Whether `login` can approve it: it is open for review, someone else's, and not approved by them yet.
+    pub fn approvable_by(&self, login: &str) -> bool {
+        self.state == PrState::Open && !self.draft && !self.author.eq_ignore_ascii_case(login) && !self.approved_by(login)
     }
 
     pub fn unresolved(&self) -> impl Iterator<Item = &Thread> {
@@ -998,6 +1013,11 @@ mod tests {
             ("Cap sync retries".into(), "Retries stop after 5.\n- Adds a test".into())
         );
         assert_eq!(split_message("Only a title"), ("Only a title".into(), String::new()));
+    }
+
+    #[test]
+    fn approving_names_the_pull_request() {
+        assert_eq!(approve_argv(7), ["gh", "pr", "review", "7", "--approve"]);
     }
 
     #[test]

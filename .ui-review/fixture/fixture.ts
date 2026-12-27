@@ -103,7 +103,7 @@ import { createConnection, createServer, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { BOT_AGENTS, BOT_ASKS, botPr, botVerbs } from "./bots.ts";
 
-// FIXTURE_BOTS=1 has three bots, with Scout's five threads on worktrees of their own, a memory, an automation and `gh` knowing their pull requests; 2 has none yet; rich has messages with links, quotes, code, tables and diagrams (bots-rich.ts), worst the longest and oddest values (bots-worst.ts), and FIXTURE_THREADS=n finished threads more.
+// FIXTURE_BOTS=1 has three bots, with Scout's five threads on worktrees of their own, a memory, an automation and `gh` knowing their pull requests; 2 has none yet; rich has messages with links, quotes, code, tables and diagrams (bots-rich.ts), worst the longest and oddest values (bots-worst.ts), ship what threads made at every step to a merge (bots-ship.ts), and FIXTURE_THREADS=n finished threads more.
 
 // In the order every list shows them, as agents::providers::ALL holds them.
 const PROVIDER_IDS = ["claude", "codex", "cursor", "grok", "opencode", "pi", "omp", "fx", "hermes", "antigravity", "copilot", "kimi", "cline", "vibe"] as const;
@@ -352,18 +352,20 @@ if (process.env.FIXTURE_GH_STUB || BOTS) {
   const script = `#!/bin/sh
 echo "$* (in $PWD)" >> "$HOME/gh.log"
 case "$1 $2" in
-  "pr view") f="$HOME/prs/$(basename "$PWD").json"; [ -f "$f" ] && exec cat "$f"; echo "stub: gh $*" >&2; exit 1;;
+  "pr view") f="$HOME/prs/$(basename "$PWD").json"; [ -f "$f" ] && exec cat "$f"; echo "${BOTS === "ship" ? "no pull requests found" : "stub: gh $*"}" >&2; exit 1;;
   "--version "*) echo "gh version 2.81.0 (2026-01-01)";;
   "auth status") printf 'github.com\\n  ✓ Logged in to github.com account me (keyring)\\n  - Active account: true\\n';;
   "auth token") echo stubtoken;;
   "pr create") cat > /dev/null; echo "https://github.com/acme/app/pull/130";;
   "pr comment") cat > /dev/null; echo "https://github.com/acme/app/pull/128#issuecomment-9";;
-  "pr merge"|"pr ready"|"api graphql") exit 0;;
+  "pr merge") f="$HOME/prs/$(basename "$PWD").json"; [ -f "$f" ] && sed -i.bak 's/"state":"OPEN"/"state":"MERGED"/' "$f"; exit 0;;
+  "pr review") f="$HOME/prs/$(basename "$PWD").json"; sed -i.bak 's/"latestReviews":\\[\\]/"latestReviews":[{"author":{"login":"me"},"state":"APPROVED"}]/; s/"REVIEW_REQUIRED"/"APPROVED"/; s/"BLOCKED"/"CLEAN"/' "$f"; exit 0;;
+  "pr ready"|"api graphql") exit 0;;
   *) echo "stub: gh $*" >&2; exit 1;;
 esac
 `;
   write(join(home, "bin", "gh"), script);
-  for (const a of scenario.agents) if (a.branch && botPr(a.id, a.branch)) write(join(home, "prs", `${a.branch.replace("/", "-")}.json`), JSON.stringify(botPr(a.id, a.branch)));
+  for (const a of scenario.agents) if (a.branch && botPr(a.id, a.branch) && !(BOTS === "ship" && a.id === "stall")) write(join(home, "prs", `${a.branch.replace("/", "-")}.json`), JSON.stringify(botPr(a.id, a.branch)));
   Bun.spawnSync(["chmod", "+x", join(home, "bin", "gh")]);
   write(join(home, ".config", "fish", "config.fish"), "set -gx PATH $HOME/bin $PATH\n");
   for (const f of [".zprofile", ".profile", ".bash_profile"]) write(join(home, f), 'export PATH="$HOME/bin:$PATH"\n');
@@ -2127,7 +2129,10 @@ const drive = async (agentId: string, dark: boolean) => {
   }
 };
 
-const bots = botVerbs(!!BOTS && BOTS !== "2", repoPath("app-android"), now);
+const bots = botVerbs(!!BOTS && BOTS !== "2", repoPath("app-android"), now, (id) => {
+  const { branch } = scenario.agents.find((a) => a.id === id)!;
+  write(join(home, "prs", `${branch!.replace("/", "-")}.json`), JSON.stringify(botPr(id, branch!)));
+});
 // A bot's main chat, once bots.create made the bot.
 const create = (id: string, botId: string, title: string) => {
   const at = join(pocket, "bots", botId);

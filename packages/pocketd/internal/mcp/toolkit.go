@@ -130,6 +130,10 @@ var browserNames = func() []string {
 // configuration excludes the same names from the regular server.
 var DirectOnly = slices.Concat([]string{"zoes_thread_wait", "delegate_task", "request_secret", "use_secret", askTool.Name}, botNames, browserNames)
 
+// Scheduling are listed directly for a bot on Codex, which can't call what tool_search finds and would use its own
+// scheduler.
+var Scheduling = []string{"schedule_task", "list_scheduled_tasks", "delete_scheduled_task"}
+
 // Toolkit holds the tools and which ones each session has loaded.
 type Toolkit struct {
 	Host  Host
@@ -169,9 +173,13 @@ type listed struct {
 
 // List is what terminal's session sees in tools/list.
 func (k *Toolkit) List(terminal string, direct bool) []listed {
+	bot, main := k.botIn(terminal)
 	var names []string
 	if direct {
 		names = slices.Clone(DirectOnly)
+		if bot {
+			names = append(names, Scheduling...)
+		}
 	} else {
 		names = slices.Concat(Direct, browserNames)
 		k.mu.Lock()
@@ -184,7 +192,6 @@ func (k *Toolkit) List(terminal string, direct bool) []listed {
 		names = append(names, botNames...)
 	}
 	sort.Strings(names)
-	bot, main := k.botIn(terminal)
 	out := []listed{}
 	for _, n := range names {
 		if t, ok := k.tools[n]; ok && (bot || !t.Bots) && (main || !t.Main) && !(main && slices.Contains(delegating, n)) {

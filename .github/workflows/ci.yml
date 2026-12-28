@@ -23,6 +23,7 @@ jobs:
       pushrelay: ${{ steps.files.outputs.pushrelay }}
       protocol: ${{ steps.files.outputs.protocol }}
       ios: ${{ steps.files.outputs.ios }}
+      android: ${{ steps.files.outputs.android }}
       desktop: ${{ steps.files.outputs.desktop }}
       cloud: ${{ steps.files.outputs.cloud }}
     steps:
@@ -35,9 +36,10 @@ jobs:
           touched() { grep -qE "^(scripts/build-ghostty\.sh|\.github/workflows/ci\.yml)$|$1" <<< "$files" && echo true || echo false; }
           echo "go=$(touched '^(packages/pocketd/|scripts/sign-update/|scripts/go-test-shard\.sh$)')" >> "$GITHUB_OUTPUT"
           echo "pushrelay=$(touched '^(packages/pushrelay/|(tsconfig\.base\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/deploy-push\.yml)$)')" >> "$GITHUB_OUTPUT"
-          # The protocol and iOS tests decode every golden frame pocketd writes.
+          # The protocol, iOS and Android tests decode every golden frame pocketd writes.
           echo "protocol=$(touched '^((packages/protocol|packages/pocketd/internal/proto/testdata)/|(tsconfig\.base\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$)')" >> "$GITHUB_OUTPUT"
           echo "ios=$(touched '^(packages/ios/Packages|packages/pocketd/internal/proto/testdata)/')" >> "$GITHUB_OUTPUT"
+          echo "android=$(touched '^(packages/android|packages/pocketd/internal/proto/testdata)/')" >> "$GITHUB_OUTPUT"
           # Desktop tests read pocketd's golden frames and the chat fixture.
           echo "desktop=$(touched '^(packages/desktop|packages/pocketd/internal/proto/testdata|\.ui-review/fixture|\.github/actions/setup-(mbx|zig))/')" >> "$GITHUB_OUTPUT"
           echo "cloud=$(touched '^(packages/cloud/|(tsconfig\.base\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/deploy-cloud\.yml)$)')" >> "$GITHUB_OUTPUT"
@@ -239,6 +241,31 @@ jobs:
       - name: Test
         working-directory: packages/ios/Packages/ZoesKit
         run: swift test -Xswiftc -warnings-as-errors
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('packages/android/gradle/libs.versions.toml', 'packages/android/gradle/wrapper/gradle-wrapper.properties', 'packages/android/**/*.gradle.kts') }}
+
+      # The runner image has the SDK and its tools, but not always this platform.
+      - name: SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" > /dev/null
+
+      - name: Test and build
+        working-directory: packages/android
+        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew test :app:assembleDebug
 
   desktop:
     needs: changes

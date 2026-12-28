@@ -1,0 +1,19 @@
+package app.zoes.wire
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class Worktree(
+    val name: String,
+    val path: String,
+    /** Empty on a detached head. */
+    val branch: String,
+    val isMain: Boolean,
+)
+
+@Serializable
+data class Project(val path: String, val name: String, val worktrees: List<Worktree>, val id: String? = null)
+
+/** Every project: the reply to `project.list`, and pushed whole to workspace.v1 peers on each change. */
+@Serializable
+data class ProjectList(val projects: List<Project>) : ServerMessage

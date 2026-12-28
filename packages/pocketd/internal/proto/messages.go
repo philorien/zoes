@@ -13,6 +13,7 @@ import (
 type ClientMessage struct {
 	BrowserResult   json.RawMessage
 	Bot             *BotVerb
+	Group           *GroupVerb
 	DirectLink      *DirectLinkConfig
 	MachinePolicy   *MachinePolicy
 	MachineTasks    *MachineTasks
@@ -383,6 +384,10 @@ func DecodeClient(raw []byte) (ClientMessage, error) {
 			break
 		}
 		if decode := portVerbs[m.Type]; decode != nil {
+			ok = decode(f, &m)
+			break
+		}
+		if decode := groupVerbs[m.Type]; decode != nil {
 			ok = decode(f, &m)
 			break
 		}

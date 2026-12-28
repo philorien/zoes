@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"pocketd/internal/bots"
 	"pocketd/internal/browser"
 	"pocketd/internal/orch"
 	"pocketd/internal/proto"
@@ -109,9 +110,9 @@ type Tool struct {
 	Schema   string // JSON Schema of the arguments
 	// Bots marks a tool only a bot's sessions have: they list it from the start, and for others it doesn't exist.
 	Bots bool
-	// Main marks one only its main chat has.
-	Main bool
-	Run  func(ctx context.Context, c *Call) (any, error)
+	// Roles are the sessions of a bot that have it; nil is all.
+	Roles []bots.Role
+	Run   func(ctx context.Context, c *Call) (any, error)
 }
 
 // Direct tools are listed from the start. The browser is also listed up
@@ -173,11 +174,11 @@ type listed struct {
 
 // List is what terminal's session sees in tools/list.
 func (k *Toolkit) List(terminal string, direct bool) []listed {
-	bot, main := k.botIn(terminal)
+	role := k.roleIn(terminal)
 	var names []string
 	if direct {
 		names = slices.Clone(DirectOnly)
-		if bot {
+		if role != "" {
 			names = append(names, Scheduling...)
 		}
 	} else {
@@ -194,7 +195,7 @@ func (k *Toolkit) List(terminal string, direct bool) []listed {
 	sort.Strings(names)
 	out := []listed{}
 	for _, n := range names {
-		if t, ok := k.tools[n]; ok && (bot || !t.Bots) && (main || !t.Main) && !(main && slices.Contains(delegating, n)) {
+		if t, ok := k.tools[n]; ok && (!t.Bots || has(role, t)) && !(coordinates(role) && slices.Contains(delegating, n)) {
 			out = append(out, listed{t.Name, t.Description, json.RawMessage(t.Schema)})
 		}
 	}
@@ -236,7 +237,7 @@ func (k *Toolkit) Call(ctx context.Context, g Grant, name string, args json.RawM
 		known = "zoes_" + rest
 	}
 	t, ok := k.tools[known]
-	if !ok || t.Bots && caller.BotID == "" || t.Main && !k.mainIs(caller.ID) {
+	if !ok || t.Bots && (caller.BotID == "" || !has(k.roleOf(caller.ID), t)) {
 		return failure(&orch.Failure{Code: orch.CodeNotFound, Message: "Unknown tool " + name}), false
 	}
 	ctx = orch.AgentContext(ctx)

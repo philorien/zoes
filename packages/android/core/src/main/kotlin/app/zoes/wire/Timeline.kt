@@ -36,7 +36,8 @@ sealed interface ToolDetail {
     data class Edit(val path: String, val diff: FileDiff? = null) : ToolDetail
     data class Write(val path: String, val diff: FileDiff? = null) : ToolDetail
     data class Search(val query: String, val path: String? = null) : ToolDetail
-    data class Task(val description: String, val model: String? = null) : ToolDetail
+    /** A sub-agent: `tokens` is the context it last answered from. */
+    data class Task(val description: String, val model: String? = null, val tokens: Int? = null) : ToolDetail
     data class Other(val name: String, val input: JsonElement = JsonNull, val description: String? = null) : ToolDetail
     /** A kind a newer pocketd added. */
     data class Unknown(val kind: String) : ToolDetail
@@ -135,7 +136,7 @@ object ToolDetailSerializer : KSerializer<ToolDetail> {
             "edit" -> ToolDetail.Edit(o.text("path"), diff())
             "write" -> ToolDetail.Write(o.text("path"), diff())
             "search" -> ToolDetail.Search(o.text("query"), o.textOrNull("path"))
-            "task" -> ToolDetail.Task(o.text("description"), o.textOrNull("model"))
+            "task" -> ToolDetail.Task(o.text("description"), o.textOrNull("model"), o["tokens"]?.jsonPrimitive?.intOrNull)
             "other" -> ToolDetail.Other(o.text("name"), o["input"] ?: JsonNull, o.textOrNull("description"))
             else -> ToolDetail.Unknown(kind)
         }

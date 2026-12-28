@@ -8,7 +8,7 @@ import org.junit.Test
 class OutgoingTest {
     private fun user(seq: Int, text: String, origin: String? = null) = TimelineItem("u$seq", seq, 0, TimelineBody.User(text), origin = origin)
 
-    private val sent = Outgoing(key = 0, text = "run the tests", afterSeq = 4)
+    private val sent = Outgoing(key = 0, text = "run the tests", sentAt = 60_000, afterSeq = 4)
 
     @Test
     fun `the prompt's own item, come after it was sent, settles it`() {
@@ -54,9 +54,34 @@ class OutgoingTest {
     }
 
     @Test
-    fun `an echo only part made of sends settles none of them`() {
+    fun `text left in the agent's input runs on into the prompt it echoes, which still settles the send`() {
+        val one = sent.copy(key = 1, text = "one")
         val two = sent.copy(key = 2, text = "two")
-        assertEquals(listOf(two), settle(listOf(two), user(5, "zero\ntwo")))
+        assertEquals(emptyList<Outgoing>(), settle(listOf(one, two), user(5, "zero\none\ntwo")))
+        assertEquals(emptyList<Outgoing>(), settle(listOf(two), user(5, "zerotwo")))
+        assertEquals(listOf(two), settle(listOf(two), user(5, "two zero")))
+    }
+
+    @Test
+    fun `an echo that is one send whole settles it, not a shorter one it ends with`() {
+        val short = sent.copy(key = 1, text = "tests")
+        assertEquals(listOf(short), settle(listOf(short, sent), user(5, "run the tests")))
+    }
+
+    @Test
+    fun `a prompt sent before the chat caught up is told from an older one by its time`() {
+        val early = sent.copy(afterSeq = null)
+        fun echo(ts: Long) = TimelineItem("u5", 5, ts, TimelineBody.User("run the tests"))
+        assertEquals(listOf(early), settle(listOf(early), echo(49_999)))
+        assertEquals(emptyList<Outgoing>(), settle(listOf(early), echo(50_000)))
+    }
+
+    @Test
+    fun `a prompt reads as not delivered two minutes after it was sent, or after the turn it waited out ended`() {
+        assertEquals(1L, graceLeft(sent, idleSince = 0, onTurn = false, now = 179_999))
+        assertEquals(0L, graceLeft(sent, idleSince = 0, onTurn = false, now = 180_000))
+        assertEquals(1L, graceLeft(sent, idleSince = 500_000, onTurn = false, now = 619_999))
+        assertEquals(120_000L, graceLeft(sent, idleSince = 0, onTurn = true, now = 900_000))
     }
 
     @Test
@@ -70,12 +95,6 @@ class OutgoingTest {
         val refused = sent.copy(key = 2, text = "x", failure = "refused")
         val two = sent.copy(key = 3, text = "two")
         assertEquals(listOf(refused), settle(listOf(one, refused, two), user(5, "one\ntwo")))
-    }
-
-    @Test
-    fun `sends that only run together into the echo's word are not its parts`() {
-        val parts = listOf(sent.copy(key = 1, text = "un"), sent.copy(key = 2, text = "do"))
-        assertEquals(parts, settle(parts, user(5, "undo")))
     }
 
     @Test

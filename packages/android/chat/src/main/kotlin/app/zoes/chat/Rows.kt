@@ -12,8 +12,8 @@ sealed interface Row {
     /** A notice block: why the agent went on, heading the turn it set going, or an error it went on after, in place. */
     data class Note(override val turn: Int, val block: Int) : Row
     data class Tasks(override val turn: Int, val block: Int) : Row
-    /** A text or plan block, its markdown whole. */
-    data class Text(override val turn: Int, val block: Int) : Row
+    /** One markdown block, `range` of the message, of a text or plan block. */
+    data class Text(override val turn: Int, val block: Int, val range: IntRange) : Row
     /** An AskUserQuestion call: a marker that ends the phase before it. */
     data class Question(override val turn: Int, val block: Int) : Row
     /** A page `html_render` showed, drawn in the reply rather than folded into the work. */
@@ -36,7 +36,7 @@ sealed interface Row {
         is Notice -> "${t.turns[turn].id}#notice"
         is Fold -> "${t.turns[turn].id}#fold"
         is Phase -> "${t.turns[turn].id}#p${blocks.first}"
-        is Text -> "${t.turns[turn].id}#$block.0"
+        is Text -> "${t.turns[turn].id}#$block.${range.first}"
         is Tasks -> "${t.turns[turn].id}#$block"
         is Question -> "${t.turns[turn].id}#$block"
         is Page -> "${t.turns[turn].id}#$block"
@@ -88,7 +88,8 @@ internal fun rowsFrom(rows: MutableList<Row>, t: Transcript, from: Int, pending:
 
 private fun plain(rows: MutableList<Row>, turn: Int, b: Int, block: Block) {
     when (block) {
-        is Block.Text, is Block.Plan -> rows.add(Row.Text(turn, b))
+        is Block.Text -> markdownBlocks(block.message.text).mapTo(rows) { Row.Text(turn, b, it) }
+        is Block.Plan -> markdownBlocks(block.message.text).mapTo(rows) { Row.Text(turn, b, it) }
         is Block.Tool -> {
             if (block.call.kind is ToolKind.Questions) rows.add(Row.Question(turn, b))
             if (shownPage(block.call)) rows.add(Row.Page(turn, b))
@@ -147,6 +148,14 @@ internal fun foldsAt(t: Transcript, ix: Int): Boolean {
 internal fun steered(t: Transcript, ix: Int): Boolean = t.turns[ix].prompt != null && ix > 0 && working(t.turns[ix - 1])
 
 fun foldOf(t: Transcript, turn: Int): Int? = (minOf(turn, t.turns.lastIndex) downTo 0).firstOrNull { foldsAt(t, it) }
+
+/** The turns of the reply whose fold sits on [turn]. */
+fun folded(t: Transcript, turn: Int): IntRange =
+    turn until ((turn + 1..t.turns.lastIndex).firstOrNull { foldsAt(t, it) || compaction(t.turns[it]) } ?: t.turns.size)
+
+/** Sub-agents and commands still running after their own turn ended. */
+fun inBackground(t: Transcript): List<Call> = t.turns.filter { it.end != null }.flatMap { it.blocks }.mapNotNull { it.call }
+    .filter { it.status == CallStatus.Running && (it.kind is ToolKind.Agent || it.kind is ToolKind.Shell) }
 
 /** Whether the agent is still at work on [turns]: the last of them is open, or a sub-agent one started runs on. */
 fun atWorkOn(t: Transcript, turns: IntRange): Boolean {
@@ -217,14 +226,12 @@ fun atWork(t: Transcript): Boolean = t.turns.lastOrNull()?.let(::working) ?: fal
 internal fun working(turn: Turn): Boolean =
     turn.end == null && (turn.prompt != null || !turn.blocks.all { it is Block.Compacted })
 
-/**
- * 16 over the first row and 14 at each exchange; within one, 6 between parts, and none above a phase, whose rail runs on
- * from the fold, or "Sending…", which brings its own.
- */
+/** None above a phase, whose rail runs on from the fold, or "Sending…", which brings its own. */
 fun topGap(prev: Row?, row: Row): Int = when {
     prev == null -> 16
     row is Row.Prompt || row is Row.Pending || (prev is Row.Pending && row is Row.Live) -> 14
     row is Row.Phase || row is Row.Working -> 0
+    prev is Row.Text && row is Row.Text && prev.turn == row.turn && prev.block == row.block -> 10
     row is Row.Tasks -> 12
     row is Row.Question || row is Row.Page || row is Row.Compacted || row is Row.Notice || row is Row.Note -> 8
     else -> 6

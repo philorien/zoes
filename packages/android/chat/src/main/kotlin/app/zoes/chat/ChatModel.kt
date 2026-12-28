@@ -65,6 +65,8 @@ data class SubAgent(
     val transcript: Transcript = Transcript(),
     /** The model it runs on, an alias until it first replies; empty when unknown. */
     val model: String = "",
+    /** The context it last answered from; 0 when unknown. */
+    val tokens: Int = 0,
 )
 
 data class Todo(val text: String, val status: Status) {

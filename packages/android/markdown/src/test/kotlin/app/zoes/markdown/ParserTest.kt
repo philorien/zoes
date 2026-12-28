@@ -7,6 +7,7 @@ import org.junit.Test
 
 private fun text(value: String) = MdInline.Text(value)
 private fun code(value: String) = MdInline.Code(value)
+private fun path(value: String, folder: Boolean = false) = MdInline.Path(value, folder)
 private fun em(vararg content: MdInline) = MdInline.Emphasis(content.toList())
 private fun strong(vararg content: MdInline) = MdInline.Strong(content.toList())
 private fun struck(vararg content: MdInline) = MdInline.Strikethrough(content.toList())
@@ -236,7 +237,7 @@ class ParserTest {
         assertEquals(listOf(text("中文"), strong(text("强调")), text("文字")), paragraph("中文**强调**文字"))
         assertEquals(listOf(text("👍🏽 "), strong(text("ok")), text(" 🎉 👨‍👩‍👧")), paragraph("👍🏽 **ok** 🎉 👨‍👩‍👧"))
         assertEquals(listOf(text("مرحبا "), strong(text("بالعالم")), text(" שלום")), paragraph("مرحبا **بالعالم** שלום"))
-        assertEquals(listOf(text("日本語の"), code("パス/ファイル.md")), paragraph("日本語の`パス/ファイル.md`"))
+        assertEquals(listOf(text("日本語の"), path("パス/ファイル.md")), paragraph("日本語の`パス/ファイル.md`"))
     }
 
     @Test
@@ -269,11 +270,30 @@ class ParserTest {
     }
 
     @Test
-    fun `a table cell holds inline marks, links and code`() {
+    fun `a table cell holds inline marks, links and paths`() {
         val table = first<MdBlock.Table>("| file | note |\n|---|---|\n| `src/main.rs` | **bold** [link](https://x.dev) |")
         assertEquals(
-            listOf(listOf(code("src/main.rs")), listOf(strong(text("bold")), text(" "), link("https://x.dev", text("link")))),
+            listOf(listOf(path("src/main.rs")), listOf(strong(text("bold")), text(" "), link("https://x.dev", text("link")))),
             table.rows.first(),
+        )
+    }
+
+    @Test
+    fun `inline code naming a file or folder is a path`() {
+        assertEquals(false, pathFolder("crates/pocket/src/desktop.rs"))
+        assertEquals(false, pathFolder("CHANGELOG.md"))
+        assertEquals(true, pathFolder(".zoes/"))
+        for (code in listOf("make app", "v*", "type:", "Desktop", "self.items", "0.1/5", "https://x.dev/a")) assertEquals(code, null, pathFolder(code))
+    }
+
+    @Test
+    fun `inline code naming a path parses as a path, and other code stays code`() {
+        assertEquals(
+            listOf(
+                text("See "), path("src/a.rs"), text(", "), path("Package.swift"), text(", "), path("docs/", folder = true), text(" and "),
+                code("make app"), text("."),
+            ),
+            paragraph("See `src/a.rs`, `Package.swift`, `docs/` and `make app`."),
         )
     }
 

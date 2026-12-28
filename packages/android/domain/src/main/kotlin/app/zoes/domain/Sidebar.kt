@@ -13,6 +13,12 @@ object Sidebar {
         val pinned: Boolean = false,
     )
 
+    /** A folder is under a root when it is the root or inside it. */
+    fun under(cwd: String, root: String): Boolean = cwd == root || (cwd.startsWith(root) && cwd.getOrNull(root.length) == '/')
+
+    /** The worktree holding `cwd` most closely. */
+    fun worktreeOf(cwd: String, trees: List<String>): String? = trees.filter { under(cwd, it) }.maxByOrNull { it.length }
+
     /** A worktree's place: its branch, or its folder when detached. */
     fun treePlace(path: String, branch: String): String =
         if (branch.isEmpty() || branch == "detached") basename(path) else branch

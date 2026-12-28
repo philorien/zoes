@@ -1,21 +1,27 @@
 package app.zoes.android.settings
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -24,90 +30,151 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.zoes.android.R
+import app.zoes.android.design.ActionSheet
+import app.zoes.android.design.Appearance
+import app.zoes.android.design.CircleButton
 import app.zoes.android.design.GroupCard
-import app.zoes.android.design.Hairline
-import app.zoes.android.design.TopBar
+import app.zoes.android.design.GroupRow
+import app.zoes.android.design.LaptopOutline
+import app.zoes.android.design.LocalAppearance
+import app.zoes.android.design.MenuItem
+import app.zoes.android.design.MenuSection
+import app.zoes.android.design.Motion
+import app.zoes.android.design.Radius
+import app.zoes.android.design.RowHeight
+import app.zoes.android.design.RowSeparator
+import app.zoes.android.design.RowValue
+import app.zoes.android.design.SectionHeader
+import app.zoes.android.design.Segment
+import app.zoes.android.design.SegmentedControl
 import app.zoes.android.design.ZIcon
+import app.zoes.android.design.ZMenu
 import app.zoes.android.design.Zoes
-import app.zoes.android.home.linkStatus
+import app.zoes.android.design.rememberHaptics
+import app.zoes.android.design.rememberReachability
+import app.zoes.android.design.rowPress
+import app.zoes.android.design.tryOpen
 import app.zoes.stores.AppModel
 import app.zoes.stores.HostModel
-import app.zoes.stores.Link
+import app.zoes.stores.MachineFacts
+import app.zoes.stores.machineName
+import app.zoes.wire.Caps
+
+private const val TAILSCALE_SETUP = "https://tailscale.com/kb/1017/install"
 
 @Composable
-fun SettingsScreen(app: AppModel, onBack: () -> Unit, onPair: () -> Unit, onForgot: (String) -> Unit) {
+fun SettingsScreen(app: AppModel, onBack: () -> Unit, onMachine: (hostId: String) -> Unit, onPair: () -> Unit, onForgot: (String) -> Unit) {
     val colors = Zoes.colors
     val hosts by app.hosts.collectAsState()
-    var forgetting by remember { mutableStateOf<HostModel?>(null) }
+    val haptics = rememberHaptics()
+    val links = LocalUriHandler.current
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    var forgetting by remember { mutableStateOf<HostModel?>(null) }
+    val scroll = rememberScrollState()
+    // The large title gives way to one in the bar once it has scrolled under it.
+    val collapsed = scroll.value > with(LocalDensity.current) { 44.dp.toPx() }
+    val inline by animateFloatAsState(if (collapsed) 1f else 0f, Motion.easeOut(200), label = "title")
 
-    Column(Modifier.fillMaxSize().background(colors.bg).systemBarsPadding()) {
-        TopBar("Settings", onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-            GroupLabel("Paired Machines")
-            GroupCard {
-                hosts.forEachIndexed { i, host ->
-                    if (i > 0) Hairline()
-                    MachineRow(host, onForget = { forgetting = host })
+    Column(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding()) {
+        Box(Modifier.fillMaxWidth().height(RowHeight.topBar).padding(horizontal = 12.dp)) {
+            CircleButton(R.drawable.ic_back, "Back", onBack, Modifier.align(Alignment.CenterStart))
+            Text("Settings", style = Zoes.headline, color = colors.text, modifier = Modifier.align(Alignment.Center).alpha(inline).clearAndSetSemantics {})
+        }
+        Column(Modifier.weight(1f).verticalScroll(scroll).navigationBarsPadding().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.widthIn(max = 720.dp).padding(bottom = 24.dp), Arrangement.spacedBy(24.dp)) {
+                Column {
+                    Text(
+                        "Settings", style = Zoes.largeTitle, color = colors.text,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 12.dp).semantics { heading() },
+                    )
+                    SectionHeader("Paired Machines")
+                    GroupCard {
+                        hosts.forEach { host ->
+                            MachineRow(host, onOpen = { onMachine(host.id) }, onReconnect = { reconnect(app, host) }, onForget = { forgetting = host })
+                            RowSeparator()
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().rowPress {
+                                haptics.tap()
+                                onPair()
+                            }.heightIn(min = RowHeight.single).padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { ZIcon(R.drawable.ic_plus, tint = colors.accent, size = 18.dp) }
+                            Text("Pair another machine", style = Zoes.rowTitle, color = colors.accent)
+                        }
+                    }
                 }
-                if (hosts.isNotEmpty()) Hairline()
-                Row(Modifier.fillMaxWidth().clickable(onClick = onPair).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ZIcon(R.drawable.ic_plus, tint = colors.accent, size = 18.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Pair another machine", style = Zoes.body, color = colors.accent)
+                LocalAppearance.current?.let { setting ->
+                    Column {
+                        SectionHeader("Appearance")
+                        SegmentedControl(Appearance.entries.map { Segment(it.name, it.label) }, setting.value.name, { setting.set(Appearance.valueOf(it)) })
+                    }
+                }
+                Column {
+                    SectionHeader("About")
+                    GroupCard {
+                        GroupRow("Version") { RowValue(version, chevron = false) }
+                        RowSeparator(inset = 12.dp)
+                        GroupRow("Protocol") { RowValue("${Caps.PROTOCOL_MAX}", chevron = false) }
+                        RowSeparator(inset = 12.dp)
+                        GroupRow("Setting up Tailscale", onClick = { links.tryOpen(TAILSCALE_SETUP) }) { RowValue() }
+                    }
                 }
             }
-            GroupLabel("About")
-            GroupCard {
-                Row(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("Version", style = Zoes.body, color = colors.text, modifier = Modifier.weight(1f))
-                    Text(version, style = Zoes.body, color = colors.text2)
-                }
-            }
-            Spacer(Modifier.height(24.dp))
         }
     }
 
     forgetting?.let { host ->
-        AlertDialog(
-            onDismissRequest = { forgetting = null },
-            containerColor = colors.surface,
-            title = { Text("Forget ${host.credentials.machineName}?", color = colors.text) },
-            text = { Text("This device stops connecting to it. Pair again to bring it back.", color = colors.text2) },
-            confirmButton = {
-                TextButton(onClick = {
-                    forgetting = null
-                    app.forget(host.id)
-                    onForgot(host.id)
-                }) { Text("Forget this machine", color = colors.red) }
-            },
-            dismissButton = { TextButton(onClick = { forgetting = null }) { Text("Cancel", color = colors.text) } },
-        )
+        val state by host.state.collectAsState()
+        val name = state.machineName(host.credentials.machineName)
+        ActionSheet("Forget $name?", "This device stops connecting to it. Pair again to bring it back.", "Forget", onAction = {
+            app.forget(host.id)
+            onForgot(host.id)
+        }, onDismiss = { forgetting = null })
     }
 }
 
-@Composable
-private fun GroupLabel(text: String) {
-    Text(text, style = Zoes.meta, color = Zoes.colors.text2, modifier = Modifier.padding(start = 16.dp, top = 22.dp, bottom = 8.dp))
+/** Dials a machine that is out of reach now; one whose link ended for good starts over. */
+fun reconnect(app: AppModel, host: HostModel) {
+    if (host.state.value.reachability(System.currentTimeMillis()).isFinal) app.restart(host.id) else host.reconnectNow()
 }
 
 @Composable
-private fun MachineRow(host: HostModel, onForget: () -> Unit) {
-    val colors = Zoes.colors
+private fun MachineRow(host: HostModel, onOpen: () -> Unit, onReconnect: () -> Unit, onForget: () -> Unit) {
     val state by host.state.collectAsState()
-    val status = listOfNotNull(linkStatus(state.link), state.hello?.version?.takeIf { state.online }).joinToString(" · ")
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        ZIcon(R.drawable.ic_laptop, tint = colors.text2, size = 22.dp)
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(host.credentials.machineName, style = Zoes.headline, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("$status · ${host.credentials.host}", style = Zoes.meta, color = if (state.link is Link.Online) colors.green else colors.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Text("Forget", style = Zoes.callout, color = colors.red, modifier = Modifier.clickable(onClick = onForget).padding(horizontal = 12.dp, vertical = 10.dp))
+    val reach = rememberReachability(state)
+    var menu by remember { mutableStateOf(false) }
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    Box {
+        GroupRow(
+            state.machineName(host.credentials.machineName),
+            Modifier.background(if (pressed) Zoes.colors.fill else Zoes.colors.surface)
+                .combinedClickable(source, indication = null, onLongClickLabel = "Options", onLongClick = { menu = true }, onClick = onOpen)
+                .semantics(mergeDescendants = true) {},
+            detail = MachineFacts.status(reach, state.hello?.version),
+            leading = { MachineTile() },
+        ) { ZIcon(R.drawable.ic_chevron_right, tint = Zoes.colors.text3, size = 14.dp) }
+        ZMenu(menu, { menu = false }, listOf(MenuSection(listOf(
+            MenuItem("Reconnect", icon = R.drawable.ic_reload, onClick = onReconnect),
+            MenuItem("Forget", icon = R.drawable.ic_trash, destructive = true, onClick = onForget),
+        ))))
     }
+}
+
+@Composable
+private fun MachineTile() {
+    Box(Modifier.size(28.dp).background(Zoes.colors.fill, RoundedCornerShape(Radius.small)), contentAlignment = Alignment.Center) { LaptopOutline(16.dp) }
 }

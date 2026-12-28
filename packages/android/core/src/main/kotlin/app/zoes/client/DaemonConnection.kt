@@ -39,6 +39,8 @@ class DaemonConnection(val config: Config, private val scope: CoroutineScope, ht
         val host: String,
         val token: String?,
         val clientId: String,
+        /** What errors call the machine until it says its name. */
+        val machine: String = "your machine",
         val caps: List<String> = Caps.phone,
         val helloTimeout: Duration = 10.seconds,
         val requestTimeout: Duration = 20.seconds,
@@ -71,6 +73,8 @@ class DaemonConnection(val config: Config, private val scope: CoroutineScope, ht
     private val abandoned = mutableSetOf<String>()
     private var lastId = 0
 
+    private var machine = config.machine
+
     /** The last error code before hello.ok, which says why the machine is about to close. */
     private var refusal: String? = null
 
@@ -101,7 +105,7 @@ class DaemonConnection(val config: Config, private val scope: CoroutineScope, ht
         try {
             return withTimeout(timeout) { reply.await() }
         } catch (_: TimeoutCancellationException) {
-            throw DaemonError.TimedOut()
+            throw DaemonError.TimedOut(machine)
         } finally {
             if (!reply.isCompleted) withContext(NonCancellable + serial) { if (pending.remove(id) != null) abandoned += id }
         }
@@ -118,7 +122,7 @@ class DaemonConnection(val config: Config, private val scope: CoroutineScope, ht
     }
 
     private fun write(message: ClientMessage): String {
-        val socket = socket?.takeIf { state is State.Online } ?: throw DaemonError.Offline()
+        val socket = socket?.takeIf { state is State.Online } ?: throw DaemonError.Offline(machine)
         val id = "c${++lastId}"
         socket.send(ClientFrame(id, message).encoded())
         return id
@@ -191,6 +195,7 @@ class DaemonConnection(val config: Config, private val scope: CoroutineScope, ht
             is HelloOk -> {
                 if (message.serverTooOld) return finish(CloseOutcome.UpdateMachine)
                 helloTimer?.cancel()
+                machine = message.hostname
                 state = State.Online(message)
                 backoff.reset()
                 channel.trySend(ConnectionEvent.Connected(message))
@@ -248,7 +253,7 @@ class DaemonConnection(val config: Config, private val scope: CoroutineScope, ht
         val waiting = pending.values.toList()
         pending.clear()
         abandoned.clear()
-        waiting.forEach { it.completeExceptionally(DaemonError.Closed()) }
+        waiting.forEach { it.completeExceptionally(DaemonError.Closed(machine)) }
     }
 
     private companion object {

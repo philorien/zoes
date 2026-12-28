@@ -24,8 +24,6 @@ data class PairingLink(
             return PairingLink(host, code, params["n"].orEmpty().ifEmpty { host })
         }
 
-        /** The link in pasted text, which may hold more around it: the line `pocketd pair` prints, or a whole message. */
-        fun find(text: String): PairingLink? = Regex("""(?:anywhere|zoes)://pair\?[^\s"'<>]+""").find(text)?.let { parse(it.value) }
 
         /** A pairing code is the 22 URL-safe base64 characters the machine shows. */
         fun isCode(code: String) = code.length == 22 && code.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }

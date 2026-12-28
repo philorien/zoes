@@ -36,6 +36,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":domain"))
     implementation(project(":chat"))
+    implementation(project(":diff"))
     implementation(project(":markdown"))
     implementation(project(":stores"))
     implementation(platform(libs.compose.bom))
@@ -44,4 +45,7 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
     implementation(libs.coroutines.android)
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
 }

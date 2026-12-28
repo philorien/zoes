@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -105,6 +107,18 @@ class HostModelTest {
         val failed = chat.state.first { it.outgoing.any { out -> out.failure != null } }.outgoing.single()
         assertEquals("deploy", failed.text)
         assertEquals("This device can't send prompts", failed.failure)
+    }
+
+    @Test
+    fun `a chat pushed over another is still on screen once the other is gone`() = timed {
+        val peer = connected()
+        withContext(thread) {
+            host.watch("a1")
+            host.watch("a2")
+            host.unwatch("a1", front = true)
+        }
+        val views = List(3) { peer.next() }.map { (it["agentIds"] as JsonArray).map { id -> id.jsonPrimitive.content } }
+        assertEquals(listOf(listOf("a1"), listOf("a1", "a2"), listOf("a2")), views)
     }
 
     @Test

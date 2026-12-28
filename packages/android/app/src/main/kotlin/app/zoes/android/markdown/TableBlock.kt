@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import app.zoes.android.design.Zoes
 import app.zoes.markdown.MdAlignment
 import app.zoes.markdown.MdBlock
 import kotlin.math.ceil
@@ -24,7 +25,8 @@ import kotlin.math.ceil
 internal fun TableBlock(table: MdBlock.Table, ink: Ink) {
     val columns = table.alignments.size
     val rows = listOf(table.header) + table.rows
-    val line = ink.colors.line
+    val line = Zoes.colors.line
+    val still = ink.copy(fade = null)
     val shape = RoundedCornerShape(10.dp)
     // Scrolling lifts the maximum width but keeps the minimum, which is how the layout learns the width to fill.
     Layout(
@@ -33,7 +35,7 @@ internal fun TableBlock(table: MdBlock.Table, ink: Ink) {
                 row.forEachIndexed { c, cell ->
                     InlineText(
                         cell,
-                        ink,
+                        still,
                         Modifier
                             .drawBehind {
                                 val rule = 1.dp.toPx()
@@ -44,13 +46,14 @@ internal fun TableBlock(table: MdBlock.Table, ink: Ink) {
                                     drawLine(line, Offset(0f, size.height - rule / 2), Offset(size.width, size.height - rule / 2), rule)
                                 }
                             }
-                            .padding(10.dp),
-                        weight = if (r == 0) FontWeight.SemiBold else null,
+                            .padding(12.dp),
+                        weight = if (r == 0) FontWeight.SemiBold else FontWeight.Normal,
                         align = when (table.alignments[c]) {
                             MdAlignment.CENTER -> TextAlign.Center
                             MdAlignment.RIGHT -> TextAlign.End
                             MdAlignment.LEFT, MdAlignment.NONE -> TextAlign.Start
                         },
+                        leading = Tight,
                     )
                 }
             }
@@ -59,11 +62,11 @@ internal fun TableBlock(table: MdBlock.Table, ink: Ink) {
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
             .clip(shape)
-            .border(1.dp, line, shape),
+            .border(1.dp, Zoes.colors.line2, shape),
     ) { cells, constraints ->
         val grid = cells.chunked(columns)
         val natural = List(columns) { c -> grid.maxOf { it[c].maxIntrinsicWidth(Constraints.Infinity) } }
-        val widths = columnWidths(natural, constraints.minWidth, 120.dp.roundToPx()..320.dp.roundToPx())
+        val widths = columnWidths(natural, constraints.minWidth, 160.dp.roundToPx()..480.dp.roundToPx())
         val placeables = grid.map { row ->
             val height = row.indices.maxOf { row[it].maxIntrinsicHeight(widths[it]) }
             row.mapIndexed { c, cell -> cell.measure(Constraints.fixed(widths[c], height)) }

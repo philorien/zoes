@@ -158,7 +158,7 @@ class SessionTest {
         var items = listOf(item(1, go))
         s.update(items)
         assertEquals(listOf("i1", "i1#fold", "i1#live"), s.ids)
-        listOf("The", "The transcript", "The transcript\n\njumped.").forEachIndexed { n, text ->
+        listOf("The", "The transcript", "The transcript jumped.").forEachIndexed { n, text ->
             items = listOf(items[0], item(2, assistant(text)))
             val change = s.update(items)
             assertEquals("chunk $n", listOf("i1", "i1#fold", "i1#0.0", "i1#live"), s.ids)

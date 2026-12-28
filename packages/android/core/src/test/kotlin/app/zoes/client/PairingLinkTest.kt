@@ -46,13 +46,4 @@ class PairingLinkTest {
         assertFalse(PairingLink.isHost("[]:4711"))
         assertFalse(PairingLink.isHost(":4711"))
     }
-
-    @Test
-    fun `a link is found in whatever was pasted around it`() {
-        val link = PairingLink("studio:4711", code, "studio:4711")
-        assertEquals(link, PairingLink.find("Scan or open: zoes://pair?v=1&h=studio:4711&c=$code (expires in 5 min)"))
-        assertEquals(link, PairingLink.find("  anywhere://pair?v=1&h=studio:4711&c=$code\n"))
-        assertNull(PairingLink.find("studio:4711 $code"))
-        assertNull(PairingLink.find(""))
-    }
 }

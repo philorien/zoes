@@ -6,13 +6,17 @@ import app.zoes.wire.AgentList
 import app.zoes.wire.AgentStatus
 import app.zoes.wire.AgentSummary
 import app.zoes.wire.AgentUpdate
+import app.zoes.wire.Caps
 import app.zoes.wire.HelloOk
 import app.zoes.wire.HostChanged
+import app.zoes.wire.Local
+import app.zoes.wire.LocalList
 import app.zoes.wire.PermissionAsk
 import app.zoes.wire.PermissionRequest
 import app.zoes.wire.PermissionResolved
 import app.zoes.wire.Project
 import app.zoes.wire.ProjectList
+import app.zoes.wire.Scope
 
 /** How the link to a machine stands. */
 sealed interface Link {
@@ -36,22 +40,35 @@ data class HostState(
     /** The asks agents wait on, oldest first. */
     val requests: List<PermissionRequest> = emptyList(),
     val projects: List<Project> = emptyList(),
+    val locals: List<Local> = emptyList(),
     /** An agent list has come since the app opened the machine, so an empty one means no sessions. */
     val loaded: Boolean = false,
+    /** When the machine went, in ms; null while it is there. */
+    val offlineSince: Long? = null,
+    /** The user asked for a dial, and it is under way. */
+    val retrying: Boolean = false,
 ) {
     val online get() = link is Link.Online
 
     fun may(scope: String) = hello?.may(scope) ?: false
 
+    /** The machine lets this phone make worktrees and Locals. */
+    val canManage get() = hello?.has(Caps.WORKSPACE) == true && may(Scope.SPAWN)
+
     fun agent(id: String) = agents.firstOrNull { it.id == id }
 
-    fun on(event: ConnectionEvent): HostState = when (event) {
+    fun reachability(now: Long) = Reachability.of(link, offlineSince?.let { now - it } ?: 0)
+
+    /** When what is on screen last came from the machine, once that is stale: it answered before, and has been gone longer than a blip. */
+    fun staleAsOf(now: Long): Long? = offlineSince?.takeIf { hello != null && !online && now - it >= Reachability.RECONNECTING_AFTER_MS }
+
+    fun on(event: ConnectionEvent, now: Long = System.currentTimeMillis()): HostState = when (event) {
         // pocketd re-sends every open ask after hello, so held ones may have been answered meanwhile.
-        is ConnectionEvent.Connected -> copy(link = Link.Online, hello = event.hello, requests = emptyList())
+        is ConnectionEvent.Connected -> copy(link = Link.Online, hello = event.hello, requests = emptyList(), offlineSince = null, retrying = false)
         is ConnectionEvent.Closed -> when (val outcome = event.outcome) {
-            is CloseOutcome.Retrying -> copy(link = Link.Offline)
+            is CloseOutcome.Retrying -> copy(link = Link.Offline, offlineSince = offlineSince ?: now)
             CloseOutcome.Stopped -> this
-            else -> copy(link = Link.Ended(outcome))
+            else -> copy(link = Link.Ended(outcome), offlineSince = offlineSince ?: now, retrying = false)
         }
         is ConnectionEvent.Message -> when (val message = event.message) {
             is AgentList -> withAgents(message.agents.filter { it.status != AgentStatus.CLOSED }).copy(loaded = true)
@@ -59,6 +76,7 @@ data class HostState(
             is PermissionAsk -> copy(requests = requests.filter { it.requestId != message.request.requestId } + message.request)
             is PermissionResolved -> copy(requests = requests.filter { it.requestId != message.requestId })
             is ProjectList -> copy(projects = message.projects)
+            is LocalList -> copy(locals = message.locals)
             is HostChanged -> copy(hello = hello?.copy(host = message.host))
             else -> this
         }

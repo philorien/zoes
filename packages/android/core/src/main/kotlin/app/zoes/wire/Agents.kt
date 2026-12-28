@@ -49,7 +49,17 @@ data class AgentSummary(
     /** How it came from `parent`: "subagent" when delegated to. */
     val relationship: String? = null,
     val recap: Recap? = null,
+    val tokensUsed: Int? = null,
+    val contextWindow: Int? = null,
+    val goal: Goal? = null,
+    /** It has no terminal UI: only the chat drives it. */
+    val chatOnly: Boolean? = null,
+    /** Its model's own settings, by `ModelSetting.id`. */
+    val options: Map<String, String>? = null,
 )
+
+@Serializable
+data class Goal(val objective: String, val status: String, val tokensUsed: Int? = null, val tokenBudget: Int? = null)
 
 /** `agent.list`: every agent, as the reply to a list or pushed whole. */
 @Serializable

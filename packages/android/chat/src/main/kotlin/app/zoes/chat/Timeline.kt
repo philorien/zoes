@@ -254,13 +254,13 @@ private fun pagePath(output: String?): String {
     return json?.field("path")?.string.orEmpty()
 }
 
-private fun kind(name: String, detail: ToolDetail): ToolKind = when (detail) {
+internal fun kind(name: String, detail: ToolDetail): ToolKind = when (detail) {
     is ToolDetail.Shell -> ToolKind.Shell(detail.command)
     is ToolDetail.Read -> ToolKind.Read(detail.path)
     is ToolDetail.Edit -> ToolKind.Edit(detail.path, detail.diff)
     is ToolDetail.Write -> ToolKind.Write(detail.path, detail.diff)
     is ToolDetail.Search -> ToolKind.Search(if (detail.path.isNullOrEmpty()) detail.query else "${detail.query} in ${detail.path}")
-    is ToolDetail.Task -> ToolKind.Agent(SubAgent(detail.description, model = detail.model.orEmpty()))
+    is ToolDetail.Task -> ToolKind.Agent(SubAgent(detail.description, model = detail.model.orEmpty(), tokens = detail.tokens ?: 0))
     is ToolDetail.Other -> named(name, detail.input, detail.description.orEmpty())
     is ToolDetail.Unknown -> named(name, JsonNull, "")
 }
@@ -274,7 +274,7 @@ private fun named(name: String, input: JsonElement, description: String): ToolKi
     else -> ToolKind.Other(pretty(input), description)
 }
 
-private fun questions(input: JsonElement): List<Question> {
+internal fun questions(input: JsonElement): List<Question> {
     val list = input.field("questions") as? JsonArray ?: return emptyList()
     return list.map { question(it) ?: return emptyList() }
 }

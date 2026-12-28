@@ -139,7 +139,7 @@ private fun inline(node: Node): MdInline? = when (node) {
     is Text -> node.literal.takeIf { it.isNotEmpty() }?.let(MdInline::Text)
     is SoftLineBreak -> MdInline.SoftBreak
     is HardLineBreak -> MdInline.HardBreak
-    is Code -> MdInline.Code(node.literal)
+    is Code -> pathFolder(node.literal)?.let { MdInline.Path(node.literal, it) } ?: MdInline.Code(node.literal)
     is Emphasis -> MdInline.Emphasis(inlines(node))
     is StrongEmphasis -> MdInline.Strong(inlines(node))
     is Strikethrough -> MdInline.Strikethrough(inlines(node))

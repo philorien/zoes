@@ -2,8 +2,20 @@ package app.zoes.domain
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.TimeZone
 
 class TimeTextTest {
+    @Test
+    fun `elapsed reads seconds, then minutes, then hours, then days`() {
+        assertEquals(listOf("0s", "12s", "3m 4s", "1h 2m", "1d 3h"), listOf(-5L, 12, 184, 3_720, 97_200).map(TimeText::elapsed))
+    }
+
+    @Test
+    fun `timestamps read 24-hour time in the reader's zone`() {
+        fun at(zone: String) = TimeText.clock(1_782_920_700_000, TimeZone.getTimeZone(zone))
+        assertEquals(listOf("15:45", "9:05"), listOf("GMT", "GMT-06:40").map(::at))
+    }
+
     @Test
     fun `the launch clock reads minutes and padded seconds, and a step's time tenths of a second under a minute`() {
         assertEquals("0:00", TimeText.stopwatch(-3))

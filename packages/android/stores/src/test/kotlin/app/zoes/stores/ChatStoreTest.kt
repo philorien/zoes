@@ -66,6 +66,57 @@ class ChatStoreTest {
     }
 
     @Test
+    fun `a prompt sent before the first page comes is not taken for an older one like it`() = timed {
+        withContext(thread) { host.start() }
+        val peer = daemon.acceptHello()
+        peer.send("""{"type":"agent.list","agents":[${agent(0)}]}""")
+        host.state.first { it.loaded }
+        val chat = withContext(thread) { host.chat("a1") }
+        val asked = peer.next()["id"]
+        withContext(thread) { chat.send("continue") }
+        peer.next()
+        peer.send(page(asked, user(3, "continue")))
+        assertEquals(listOf("continue"), chat.state.first { it.loaded }.outgoing.map { it.text })
+    }
+
+    @Test
+    fun `what came while the phone was away is not joined to what it held, even after a page that failed`() = timed {
+        val (first, chat) = open(user(1, "old"))
+        first.socket.close(1001, "")
+        val second = daemon.acceptHello()
+        second.next()
+        second.send("""{"type":"agent.stream","agentId":"a1","epoch":1,"item":${user(300, "new")}}""")
+        chat.state.first { it.transcript.turns.size == 2 }
+        second.socket.close(1001, "")
+        val third = daemon.acceptHello()
+        third.send(page(third.next()["id"], "${user(299, "before")},${user(300, "new")}", hasOlder = true))
+        assertEquals(true, chat.state.first { it.hasOlder }.loaded)
+        assertEquals(listOf("before", "new"), prompts(chat))
+    }
+
+    @Test
+    fun `a page the machine refuses is asked for once more`() = timed {
+        withContext(thread) { host.start() }
+        val peer = daemon.acceptHello()
+        peer.send("""{"type":"agent.list","agents":[${agent(0)}]}""")
+        host.state.first { it.loaded }
+        val chat = withContext(thread) { host.chat("a1") }
+        peer.send("""{"type":"error","id":${peer.next()["id"]},"message":"busy"}""")
+        peer.send(page(peer.next()["id"], user(1, "hi")))
+        assertEquals(listOf("hi"), chat.state.first { it.loaded }.transcript.turns.map { it.prompt?.text })
+    }
+
+    @Test
+    fun `a prompt that didn't go hands its text back to be sent again`() = timed {
+        val (peer, chat) = open("")
+        withContext(thread) { chat.send("deploy") }
+        peer.send("""{"type":"error","id":${peer.next()["id"]},"message":"no"}""")
+        val failed = chat.state.first { it.outgoing.singleOrNull()?.failure != null }.outgoing.single()
+        assertEquals("deploy", withContext(thread) { chat.retry(failed.key) })
+        assertEquals(emptyList<Outgoing>(), chat.state.value.outgoing)
+    }
+
+    @Test
     fun `a timeline cleared while an older page loads is asked for again, and the stale page is dropped`() = timed {
         val (peer, chat) = open(user(8, "old8"), hasOlder = true)
         withContext(thread) { chat.loadOlder() }
@@ -122,11 +173,27 @@ class ChatStoreTest {
     fun `a timeline cleared after a load failed no longer shows that failure`() = timed {
         val (peer, chat) = open(user(8, "old8"))
         withContext(thread) { chat.load() }
-        peer.send("""{"type":"error","id":${peer.next()["id"]},"message":"boom"}""")
+        repeat(2) { peer.send("""{"type":"error","id":${peer.next()["id"]},"message":"boom"}""") }
         chat.state.first { it.problem != null }
         peer.send("""{"type":"agent.update","agent":${agent(1)}}""")
         peer.next()
         assertEquals(null, chat.state.first { !it.loaded }.problem)
+    }
+
+    @Test
+    fun `a send into a turn underway counts as a steer, and one dropped no longer counts`() = timed {
+        val (peer, chat) = open("")
+        withContext(thread) { chat.send("deploy") }
+        peer.next()
+        withContext(thread) { chat.send("to staging") }
+        peer.next()
+        val both = chat.state.first { it.outgoing.size == 2 }
+        assertEquals(1 to 1, both.sends to both.steers)
+        peer.socket.close(1001, "")
+        val failed = chat.state.first { state -> state.outgoing.all { it.failure != null } }.outgoing
+        withContext(thread) { failed.forEach { chat.discard(it.key) } }
+        val none = chat.state.first { it.outgoing.isEmpty() }
+        assertEquals(0 to 0, none.sends to none.steers)
     }
 
     @Test
@@ -143,5 +210,82 @@ class ChatStoreTest {
         chat.state.first { it.transcript.turns.isNotEmpty() }
         again.send(page(asked["id"], user(1, "deploy") + "," + reply))
         assertEquals(emptyList<Outgoing>(), chat.state.first { state -> state.transcript.turns.any { it.prompt?.text == "deploy" } }.outgoing)
+    }
+
+    private fun result(seq: Int, ok: Boolean) = """{"kind":"result","id":"i$seq","seq":$seq,"ts":$seq,"ok":$ok,"durationMs":5,"error":"Interrupted"}"""
+
+    private fun stream(item: String) = """{"type":"agent.stream","agentId":"a1","epoch":1,"item":$item}"""
+
+    private suspend fun FakeDaemon.Peer.ack(): String = next().let { asked ->
+        send("""{"type":"ack","id":${asked["id"]}}""")
+        (asked["text"] ?: asked["type"]).toString().trim('"')
+    }
+
+    private fun held(chat: ChatStore) = chat.state.value.queue.map { it.text }
+
+    @Test
+    fun `prompts queued while the agent works go one a turn, in order`() = timed {
+        val (peer, chat) = open(user(1, "job"))
+        withContext(thread) {
+            chat.send("one", later = true)
+            chat.send("two", later = true)
+        }
+        assertEquals(listOf("one", "two"), held(chat))
+        peer.send(stream(result(2, ok = true)))
+        assertEquals("one", peer.ack())
+        assertEquals(listOf("two"), held(chat))
+        peer.send(stream(user(3, "one")))
+        peer.send(stream(result(4, ok = true)))
+        assertEquals("two", peer.ack())
+    }
+
+    @Test
+    fun `a stop holds the queue until resumed`() = timed {
+        val (peer, chat) = open(user(1, "job"))
+        withContext(thread) {
+            chat.send("next", later = true)
+            chat.interrupt()
+        }
+        assertEquals(true, chat.state.value.stopping)
+        assertEquals("agent.interrupt", peer.ack())
+        peer.send(stream(result(2, ok = false)))
+        val stopped = chat.state.first { !it.stopping }
+        assertEquals(true, stopped.paused)
+        withContext(thread) { chat.resume() }
+        assertEquals("next", peer.ack())
+    }
+
+    @Test
+    fun `a prompt steered in that a stop beat waits in the queue instead of reading as on its way`() = timed {
+        val (peer, chat) = open(user(1, "job"))
+        withContext(thread) { chat.send("also this") }
+        assertEquals("also this", peer.ack())
+        chat.state.first { it.outgoing.singleOrNull()?.sending == false }
+        withContext(thread) { chat.interrupt() }
+        peer.ack()
+        peer.send(stream(result(2, ok = false)))
+        val stopped = chat.state.first { !it.busy }
+        assertEquals(emptyList<Outgoing>(), stopped.outgoing)
+        assertEquals(listOf("also this"), stopped.queue.map { it.text })
+        assertEquals(true, stopped.paused)
+    }
+
+    @Test
+    fun `a stop the machine refuses lets go at once`() = timed {
+        val (peer, chat) = open(user(1, "job"))
+        withContext(thread) { chat.interrupt() }
+        peer.send("""{"type":"error","id":${peer.next()["id"]},"message":"no"}""")
+        assertEquals(true, chat.state.first { !it.stopping }.busy)
+    }
+
+    @Test
+    fun `a held prompt comes back out unsent`() = timed {
+        val (_, chat) = open(user(1, "job"))
+        val text = withContext(thread) {
+            chat.send("later", later = true)
+            chat.unqueue(chat.state.value.queue.single().key)
+        }
+        assertEquals("later", text)
+        assertEquals(emptyList<String>(), held(chat))
     }
 }

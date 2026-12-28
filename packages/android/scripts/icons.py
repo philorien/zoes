@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Turns the desktop's SVG icons into Android vector drawables.
 
+laptop, branch, worktree, commit, merge and pull_request* are not here: they are the outlines iOS draws in DesktopIcon.swift.
+
 Run from the repo root: python3 -I packages/android/scripts/icons.py
 """
 import re
@@ -9,9 +11,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ICONS = """
-    settings search arrow-up chevron-down chevron-right back plus x copy check stop pencil laptop layers
-    terminal reload inbox circle-check circle-x shield-check list-checks agent branch compose qr-code trash log-out
-    claude openai cursor grok opencode pi omp fx hermes antigravity copilot kimi kimi-dot cline vibe sparkle
+    settings search arrow-up chevron-down chevron-right back plus x copy check pencil layers terminal reload circle-check
+    circle-x shield-check list-checks compose qr-code trash arrow-down chevron-up more file file-plus folder globe agent-map
+    eye pin image paperclip keyboard external warning lock bell bolt cpu list-tree list filter undo discard quote phone
+    expand shrink clock bulb comment tag play info sliders tool diff-split text-wrap unfold minus diff-multiple conversation
+    people reply send code status-todo claude openai cursor grok opencode pi omp fx hermes antigravity copilot kimi cline
+    vibe sparkle
 """.split()
 
 ROOT = Path(__file__).resolve().parents[3]

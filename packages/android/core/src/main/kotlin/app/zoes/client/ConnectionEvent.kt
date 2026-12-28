@@ -16,11 +16,11 @@ sealed interface ConnectionEvent {
 }
 
 sealed class DaemonError(message: String) : Exception(message) {
-    class Offline : DaemonError("Not connected")
+    class Offline(machine: String) : DaemonError("Not connected to $machine")
 
-    class TimedOut : DaemonError("The machine didn't answer in time")
+    class TimedOut(machine: String) : DaemonError("$machine didn't answer in time")
 
-    class Closed : DaemonError("The connection dropped")
+    class Closed(machine: String) : DaemonError("The connection to $machine dropped")
 
     class Server(val error: ServerError) : DaemonError(error.message)
 }

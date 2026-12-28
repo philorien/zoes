@@ -10,6 +10,9 @@ sealed interface MdInline {
 
     data class Code(val code: String) : MdInline
 
+    /** Inline code naming a file or folder. */
+    data class Path(val path: String, val folder: Boolean) : MdInline
+
     data class Emphasis(val content: List<MdInline>) : MdInline
 
     data class Strong(val content: List<MdInline>) : MdInline
@@ -27,6 +30,7 @@ val List<MdInline>.plainText: String
         when (inline) {
             is MdInline.Text -> inline.text
             is MdInline.Code -> inline.code
+            is MdInline.Path -> inline.path
             MdInline.SoftBreak -> " "
             MdInline.HardBreak -> "\n"
             is MdInline.Emphasis -> inline.content.plainText

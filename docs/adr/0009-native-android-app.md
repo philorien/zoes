@@ -5,7 +5,7 @@ Android gets its own native app in `packages/android`, not a shared-code port of
 ## Layout
 
 - `packages/android` is one Gradle build. `app` is the only Android module: every Compose view, the Keystore vault and the activity.
-- `core` (`app.zoes.wire`, `app.zoes.client`), `domain`, `chat`, `markdown` and `stores` are plain JVM modules. They never depend on Compose or `android.*`, so their tests run on the JVM with no emulator. This is ADR 0007's rule that model modules never import the UI toolkit.
+- `core` (`app.zoes.wire`, `app.zoes.client`), `domain`, `chat`, `markdown`, `diff` and `stores` are plain JVM modules. They never depend on Compose or `android.*`, so their tests run on the JVM with no emulator. This is ADR 0007's rule that model modules never import the UI toolkit.
 - The pure decisions (the timeline folded into rows, the Home groups, what a session row says, markdown blocks) are ported from the iOS models with their tests, which were ported from the desktop's model crates. A change to one of them is made in all three.
 - One file per component. Tests sit beside each module in `src/test`, JUnit 4, named as sentences. No mocks: connection tests talk to a scripted WebSocket server (`FakeDaemon`, a test fixture of `core`).
 
@@ -15,7 +15,7 @@ Android gets its own native app in `packages/android`, not a shared-code port of
 
 ## Wire
 
-No new verbs. The app speaks protocol 3 and sends only the caps it reads: `pair.v1`, `scopes.v1`, `host.v1`, `summary.v2`, `launch.v1`, `workspace.v1`, `front.v1`. It pairs as `platform: "android"`. A cap is added to the list in the PR that adds the screen that needs it.
+No new verbs. The app speaks protocol 3 and sends only the caps it reads, listed in `Caps.phone`. It pairs as `platform: "android"`. A cap is added to the list in the PR that adds the screen that needs it.
 
 The app opens the `zoes://pair` link, and the `anywhere://pair` one pocketd still writes into its QR codes.
 

@@ -1,13 +1,13 @@
 package app.zoes.domain
 
-enum class AgentName(private val full: String, private val short: String) {
+enum class AgentName(private val full: String, private val short: String, private val effort: String = "Effort") {
     CLAUDE("Claude Code", "Claude"),
-    CODEX("Codex", "Codex"),
+    CODEX("Codex", "Codex", "Reasoning"),
     CURSOR("Cursor CLI (Grok Build)", "Cursor"),
-    GROK("Grok Build", "Grok"),
-    OPENCODE("OpenCode", "OpenCode"),
-    PI("Pi", "Pi"),
-    OMP("omp", "omp"),
+    GROK("Grok Build", "Grok", "Reasoning"),
+    OPENCODE("OpenCode", "OpenCode", "Variant"),
+    PI("Pi", "Pi", "Thinking"),
+    OMP("omp", "omp", "Thinking"),
     FX("fx", "fx"),
     HERMES("Hermes Agent", "Hermes"),
     ANTIGRAVITY("Antigravity", "Antigravity"),
@@ -29,5 +29,8 @@ enum class AgentName(private val full: String, private val short: String) {
 
         /** `short`, or "Agent" for an agent this build doesn't know, as the chat names it. */
         fun who(provider: String): String = short(provider) ?: "Agent"
+
+        /** What the agent calls effort, as its menu row reads. */
+        fun effort(provider: String): String = byId[provider]?.effort ?: "Effort"
     }
 }

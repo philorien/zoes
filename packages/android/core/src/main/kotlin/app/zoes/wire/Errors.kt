@@ -22,6 +22,7 @@ object ErrorCode {
     const val SERVER_TOO_OLD = "server_too_old"
     const val PAIR_EXPIRED = "pair_expired"
     const val PAIR_USED = "pair_used"
+    const val NOT_A_TREE = "not_a_tree"
     const val PAIR_INVALID = "pair_invalid"
     const val PAIR_LOCKED = "pair_locked"
 }

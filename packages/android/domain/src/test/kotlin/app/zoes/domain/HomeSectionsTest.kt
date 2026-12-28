@@ -2,7 +2,9 @@ package app.zoes.domain
 
 import app.zoes.wire.AgentSummary
 import app.zoes.wire.PermissionRequest
+import app.zoes.wire.ToolDetail
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -11,7 +13,10 @@ private fun groups(
     requests: List<PermissionRequest> = emptyList(),
     query: String = "",
     project: String? = null,
-) = homeGroups(agents, requests, query, project, Sample.NOW)
+    byProject: Boolean = false,
+    scope: HomeScope = project?.let(HomeScope::Project) ?: HomeScope.All,
+    starting: List<StartingRow> = emptyList(),
+) = homeGroups(agents, requests, query, scope, Sample.NOW, byProject, starting)
 
 private fun ids(groups: List<HomeGroup>) = groups.map { group -> group.kind to group.rows.map { it.id } }
 
@@ -61,6 +66,19 @@ class HomeSectionsTest {
             ids(groups(project = "website")),
         )
         assertTrue(groups(project = "nothing").isEmpty())
+    }
+
+    @Test
+    fun `a session on its way counts as working, in its project's scope, until a search`() {
+        val start = StartingRow("l1", "Fix it", "Asking your machine…", failed = false, project = "zoes")
+        fun shown(groups: List<HomeGroup>) = groups.filter { it.starting.isNotEmpty() }.map { it.title to it.count - it.rows.size }
+        assertEquals(listOf("Working" to 1), shown(groups(emptyList(), starting = listOf(start))))
+        assertEquals(listOf("Working" to 1), shown(groups(project = "zoes", starting = listOf(start))))
+        assertEquals(emptyList<Any>(), shown(groups(project = "website", starting = listOf(start))))
+        assertEquals(emptyList<Any>(), shown(groups(scope = HomeScope.Threads, starting = listOf(start))))
+        assertEquals(emptyList<Any>(), shown(groups(query = "fix", starting = listOf(start))))
+        assertEquals(listOf("zoes" to 1), shown(groups(byProject = true, starting = listOf(start))))
+        assertEquals(listOf("Threads" to 1), shown(groups(emptyList(), byProject = true, starting = listOf(start.copy(project = null)))))
     }
 
     @Test
@@ -123,5 +141,31 @@ class HomeSectionsTest {
     @Test
     fun `the project filter names each project that has a session once, by name`() {
         assertEquals(listOf("website", "zoes"), projectsOf(Sample.agents))
+    }
+
+    @Test
+    fun `grouped by project, each project holds its sessions in the order their status gives, and threads come last`() {
+        val thread = Sample.agents[9].copy(id = "a-thread", project = null)
+        val all = groups(Sample.agents + thread, byProject = true)
+        assertEquals(listOf("website", "zoes", "Threads"), all.map { it.title })
+        assertEquals(listOf("a-detached", "a-idle"), all[0].rows.map { it.id })
+        assertEquals(listOf("a-needs-old", "a-needs", "a-failed", "a-done", "a-working", "a-compacting", "a-goal", "a-chat"), all[1].rows.map { it.id })
+        assertEquals("calm-otter", row(all, "a-working").detail)
+    }
+
+    @Test
+    fun `the scope picker counts what each choice would show`() {
+        val choices = scopeChoices(Sample.agents)
+        assertEquals(listOf("All projects", "website", "zoes", "Threads"), choices.map { it.name })
+        assertEquals(listOf("4 up next · 10 sessions", "2 sessions", "4 up next · 8 sessions", "No sessions"), choices.map { it.detail })
+    }
+
+    @Test
+    fun `a read is answered from the list, and a command is not`() {
+        val read = Sample.permission.copy(detail = ToolDetail.Read("/etc/hosts"), options = null)
+        assertEquals(read, row(groups(requests = listOf(read)), "a-needs").ask)
+        assertNull(row(groups(requests = listOf(Sample.permission)), "a-needs").ask)
+        assertNull(row(groups(requests = listOf(read.copy(options = Sample.permission.options))), "a-needs").ask)
+        assertNull(row(groups(requests = listOf(read.copy(detail = ToolDetail.Read("/" + "a".repeat(200))))), "a-needs").ask)
     }
 }

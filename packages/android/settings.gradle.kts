@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "zoes-android"
-include(":core", ":domain", ":chat", ":markdown", ":stores", ":app")
+include(":core", ":domain", ":chat", ":markdown", ":diff", ":stores", ":app")

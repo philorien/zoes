@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Text
@@ -25,6 +26,7 @@ fun TextInput(
     enabled: Boolean = true,
     singleLine: Boolean = false,
     keyboard: KeyboardOptions = KeyboardOptions.Default,
+    onSubmit: (() -> Unit)? = null,
 ) {
     val colors = Zoes.colors
     Box(modifier) {
@@ -35,6 +37,7 @@ fun TextInput(
             textStyle = style.copy(color = colors.text),
             cursorBrush = SolidColor(colors.accent),
             keyboardOptions = keyboard,
+            onKeyboardAction = onSubmit?.let { submit -> KeyboardActionHandler { submit() } },
             lineLimits = if (singleLine) TextFieldLineLimits.SingleLine else TextFieldLineLimits.Default,
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
         )

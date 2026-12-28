@@ -26,14 +26,14 @@ class RowsTest {
     @Test
     fun `a reply lays out as fold, phases, then its answer`() {
         val t = one(think(), shell(), shell(), text("Done."))
-        assertEquals(listOf(Row.Prompt(0), Row.Fold(0), Row.Phase(0, 0..2), Row.Text(0, 3), Row.End(0)), laid(t))
+        assertEquals(listOf(Row.Prompt(0), Row.Fold(0), Row.Phase(0, 0..2), Row.Text(0, 3, 0..4), Row.End(0)), laid(t))
     }
 
     @Test
-    fun `text between steps stands whole between their phases`() {
+    fun `text between steps stands between their phases, a row per markdown block`() {
         val t = one(shell(), text("Now the tests.\n\nThey cover both paths."), think(), shell(), text("All green."))
-        assertEquals(listOf("u1", "u1#fold", "u1#p0", "u1#1.0", "u1#p2", "u1#4.0", "u1#end"), ids(t))
-        assertEquals(Row.Phase(0, 2..3), laid(t)[4])
+        assertEquals(listOf("u1", "u1#fold", "u1#p0", "u1#1.0", "u1#1.16", "u1#p2", "u1#4.0", "u1#end"), ids(t))
+        assertEquals(Row.Phase(0, 2..3), laid(t)[5])
     }
 
     @Test
@@ -47,7 +47,7 @@ class RowsTest {
     @Test
     fun `narration before a sub-agent stands above its phase`() {
         val t = one(text("I'll hand the audit to a subagent."), agent(), text("It's on it."))
-        assertEquals(listOf(Row.Text(0, 0), Row.Phase(0, 1..1), Row.Text(0, 2)), laid(t).subList(2, 5))
+        assertEquals(listOf(Row.Text(0, 0, 0..33), Row.Phase(0, 1..1), Row.Text(0, 2, 0..10)), laid(t).subList(2, 5))
     }
 
     @Test
@@ -99,12 +99,14 @@ class RowsTest {
         assertEquals("a compaction gets none", listOf(0, 1, 3), laid(t).filterIsInstance<Row.Fold>().map { it.turn })
         assertEquals(1, foldOf(t, 1))
         assertEquals(3, foldOf(t, 3))
+        assertEquals(listOf(0..0, 3..3), listOf(folded(t, 0), folded(t, 3)))
     }
 
     @Test
     fun `a reply is at work while its turn is open or a sub-agent it started runs`() {
         val t = of(turn("u1", listOf(agent(), agent()), done), turn("u2", listOf(shell()), null))
         assertTrue(atWorkOn(t, 0..0) && atWorkOn(t, 1..1))
+        assertEquals("an open turn's agents aren't in the background yet", 2, inBackground(t.copy(turns = t.turns + turn("u3", listOf(agent()), null))).size)
         assertFalse(atWorkOn(one(shell()), 0..0))
     }
 
@@ -120,8 +122,8 @@ class RowsTest {
     fun `exchanges get fourteen and their parts six`() {
         val t = of(turn("u1", listOf(shell(), text("a\n\nb"), compacted()), done), turn("u2", emptyList(), null))
         val r = rows(t, 1, true)
-        // prompt, fold, phase, text, compacted, end, prompt, fold, pending, sending, live
-        assertEquals(listOf(16, 6, 0, 6, 8, 6, 14, 6, 14, 0, 6), r.indices.map { topGap(r.getOrNull(it - 1), r[it]) })
+        // prompt, fold, phase, a, b, compacted, end, prompt, fold, pending, sending, live
+        assertEquals(listOf(16, 6, 0, 6, 10, 8, 6, 14, 6, 14, 0, 6), r.indices.map { topGap(r.getOrNull(it - 1), r[it]) })
     }
 
     @Test

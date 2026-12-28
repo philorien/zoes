@@ -15,6 +15,7 @@ class ZoesApplication : Application() {
             vault = KeystoreVault(File(noBackupFilesDir, "machines.bin")),
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
             phoneName = Build.MODEL,
+            drafts = SavedDrafts(this),
         ).also { it.start() }
     }
 }

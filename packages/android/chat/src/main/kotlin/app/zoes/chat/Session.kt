@@ -119,7 +119,7 @@ internal fun sameContent(old: List<Turn>, from: Int, new: Transcript, row: Row):
     val b = new.turns[turn]
     return when (row) {
         is Row.Prompt -> a.prompt == b.prompt
-        is Row.Text -> text(a, row.block) == text(b, row.block)
+        is Row.Text -> text(a, row.block).slice(row.range) == text(b, row.block).slice(row.range)
         is Row.Phase -> slice(a.blocks, row.blocks) == slice(b.blocks, row.blocks)
         is Row.Tasks -> a.blocks.getOrNull(row.block) == b.blocks.getOrNull(row.block)
         is Row.Question -> a.blocks.getOrNull(row.block) == b.blocks.getOrNull(row.block)

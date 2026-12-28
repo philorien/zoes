@@ -17,6 +17,7 @@ class AppModel(
     private val scope: CoroutineScope,
     private val phoneName: String,
     private val http: OkHttpClient = OkHttpClient(),
+    private val drafts: Drafts = Drafts.None,
 ) {
     private val _hosts = MutableStateFlow<List<HostModel>>(emptyList())
     private val _selected = MutableStateFlow<String?>(null)
@@ -54,15 +55,25 @@ class AppModel(
         val host = host(id) ?: return
         host.stop()
         vault.remove(id)
+        drafts.forget(id)
         _hosts.value -= host
         if (_selected.value == id) _selected.value = hosts.value.firstOrNull()?.id
+    }
+
+    /** A machine whose link ended for good is dialed again from nothing: it may have been updated since. */
+    fun restart(id: String) {
+        val old = host(id) ?: return
+        old.stop()
+        val host = HostModel(old.credentials, scope, http, drafts)
+        _hosts.value = hosts.value.map { if (it === old) host else it }
+        host.start()
     }
 
     /** The app came to the front: a link that sat through the background is dialed at once. */
     fun foregrounded() = hosts.value.forEach { it.reconnectNow() }
 
     private fun open(credentials: Credentials): HostModel {
-        val host = HostModel(credentials, scope, http)
+        val host = HostModel(credentials, scope, http, drafts)
         _hosts.value += host
         if (_selected.value == null) _selected.value = host.id
         host.start()

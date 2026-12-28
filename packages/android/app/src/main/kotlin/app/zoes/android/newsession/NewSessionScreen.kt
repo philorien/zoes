@@ -1,193 +1,351 @@
 package app.zoes.android.newsession
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import app.zoes.android.R
-import app.zoes.android.design.GroupCard
-import app.zoes.android.design.Hairline
-import app.zoes.android.design.PrimaryButton
-import app.zoes.android.design.TextInput
+import app.zoes.android.chat.SentPrompt
+import app.zoes.android.chat.composer.AttachPickers
+import app.zoes.android.chat.composer.AttachmentStrip
+import app.zoes.android.chat.composer.ConfirmFullAccess
+import app.zoes.android.chat.composer.accessIcon
+import app.zoes.android.chat.composer.rememberAttachPickers
+import app.zoes.android.design.Banner
+import app.zoes.android.design.ComposerBox
+import app.zoes.android.design.DitherBackground
+import app.zoes.android.design.HitTarget
+import app.zoes.android.design.LocalBackdrop
+import app.zoes.android.design.Mascot
+import app.zoes.android.design.MenuItem
+import app.zoes.android.design.MenuSection
+import app.zoes.android.design.Motion
 import app.zoes.android.design.TopBar
 import app.zoes.android.design.ZIcon
+import app.zoes.android.design.ZMenu
 import app.zoes.android.design.Zoes
-import app.zoes.android.home.StateView
-import app.zoes.client.DaemonError
+import app.zoes.android.design.backdrop
+import app.zoes.android.design.card
+import app.zoes.android.design.fades
+import app.zoes.android.design.pressable
+import app.zoes.android.design.reduceMotion
+import app.zoes.android.design.rememberBackdrop
+import app.zoes.android.design.rememberHaptics
+import app.zoes.android.pairing.EndedStrip
+import app.zoes.android.shell.Route
+import app.zoes.chat.splitImages
+import app.zoes.domain.AccessPill
 import app.zoes.domain.AgentName
+import app.zoes.domain.Dither
 import app.zoes.domain.NewSession
+import app.zoes.stores.Attachment
+import app.zoes.stores.Attachments
 import app.zoes.stores.HostModel
-import app.zoes.wire.AgentProviders
-import app.zoes.wire.LaunchSpec
-import app.zoes.wire.Scope
-import app.zoes.wire.Worktree
-import kotlinx.coroutines.launch
+import app.zoes.stores.Launch
+import app.zoes.stores.failed
+import app.zoes.stores.paths
+import app.zoes.stores.uploading
+import app.zoes.wire.Access
+import app.zoes.wire.Caps
+import app.zoes.wire.Project
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
+/** How long a started session's chat may take to show its prompt before the screen becomes it anyway. */
+private const val HANDOVER_MS = 20_000L
+
+/** Sets a session up, then, once sent, looks like the chat it is about to be; that chat takes its place. */
 @Composable
-fun NewSessionScreen(host: HostModel, onBack: () -> Unit, onStarted: (agentId: String) -> Unit) {
+fun NewSessionScreen(first: HostModel, hosts: List<HostModel>, route: Route.NewSession, onBack: () -> Unit, onStarted: (hostId: String, agentId: String) -> Unit) {
     val colors = Zoes.colors
+    var hostId by rememberSaveable { mutableStateOf(first.id) }
+    val host = hosts.firstOrNull { it.id == hostId } ?: first
     val state by host.state.collectAsState()
-    val scope = rememberCoroutineScope()
-    var offered by remember { mutableStateOf<AgentProviders?>(null) }
-    var asked by remember { mutableIntStateOf(0) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    var starting by remember { mutableStateOf(false) }
-    var projectPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var checkoutPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var providerId by rememberSaveable { mutableStateOf<String?>(null) }
-    val prompt = rememberTextFieldState()
+    val launches by host.launches.all.collectAsState()
+    val haptics = rememberHaptics()
+    val focus = LocalFocusManager.current
+    val prompt = rememberTextFieldState(route.prompt.orEmpty())
+    val followUp = rememberTextFieldState()
+    var typing by remember { mutableStateOf(false) }
+    var started by rememberSaveable { mutableStateOf(route.launch) }
+    var rise by remember { mutableStateOf(0.dp) }
+    var composerTop by remember { mutableStateOf(0.dp) }
+    var discarding by remember { mutableStateOf(false) }
+    val setup = rememberSetup(host, state, route)
+    // Still shown while the chat takes this screen's place, after the launch itself is forgotten.
+    var last by remember { mutableStateOf<Launch?>(null) }
+    val launch = started?.let(launches::get) ?: last
+    val images by host.picked.list.collectAsState()
+    var refused by remember { mutableStateOf<String?>(null) }
+    val drafted = launch == null && (prompt.text.isNotBlank() || images.isNotEmpty())
 
-    LaunchedEffect(state.online, asked) {
-        if (!state.online || offered != null) return@LaunchedEffect
-        try {
-            offered = host.providers()
-            problem = null
-        } catch (e: DaemonError) {
-            problem = e.message ?: "The machine didn't say which agents it has"
+    // A session left while it started leaves its images behind; a rotation doesn't.
+    var fresh by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        if (fresh) first.picked.clear()
+        fresh = false
+    }
+    BackHandler(enabled = drafted) { discarding = true }
+    LaunchedEffect(launch?.error != null) { if (launch?.error != null) haptics.warning() }
+    LaunchedEffect(launch?.agentId) {
+        val agentId = launch?.agentId ?: return@LaunchedEffect
+        haptics.success()
+        // The agent writes its prompt only once it's up; until then the chat would be blank where this shows it.
+        withTimeoutOrNull(HANDOVER_MS) {
+            combine(host.state, host.chat(agentId).state) { on, chat ->
+                chat.loaded && (launch.plan.spec.prompt == null || chat.rows.isNotEmpty()) || on.requests.any { it.agentId == agentId }
+            }.first { it }
         }
+        host.picked.clear()
+        if (followUp.text.isNotEmpty()) host.composer(agentId).draft = followUp.text.toString()
+        route.chat?.let { first.composer(it).startedNew(launch.plan.spec.prompt) }
+        host.chat(agentId).opensOnPrompt = true
+        host.chat(agentId).opensTyping = typing
+        last = launch
+        onStarted(host.id, agentId)
+        host.launches.forget(started.orEmpty())
     }
 
-    val project = state.projects.firstOrNull { it.path == projectPath } ?: state.projects.firstOrNull()
-    val agents = offered?.providers.orEmpty().filter { it.available }
-    val provider = agents.firstOrNull { it.id == providerId } ?: agents.firstOrNull()
-    val checkout = project?.let { p -> p.worktrees.firstOrNull { it.path == checkoutPath }?.path ?: NewSession.home(p) }
+    fun start() {
+        val now = System.currentTimeMillis()
+        val localName = NewSession.localName(state.locals.filter { it.project == setup.draft.project }.map { it.name })
+        focus.clearFocus()
+        rise = composerTop
+        started = host.launches.start(setup.draft.plan(prompt.text.toString(), setup.taken, NewSession.localId(now), localName, setup.neverAsks, images.paths), setup.draft)
+    }
 
-    Column(Modifier.fillMaxSize().background(colors.bg).systemBarsPadding().imePadding()) {
-        TopBar("New session", onBack, close = true)
-        when {
-            !state.may(Scope.SPAWN) && state.hello != null ->
-                StateView(R.drawable.mascot_stuck, "This phone can't start sessions", "Pair it again from the machine with permission to start them.")
-            !state.online -> StateView(R.drawable.mascot_stuck, "No connection", "A session starts on the machine, which this phone can't reach right now.", action = "Retry connection", actionIcon = R.drawable.ic_reload, onAction = host::reconnectNow)
-            project == null -> StateView(R.drawable.mascot, "No projects yet", "Add a project in Zoes on the machine, and it shows up here.")
-            else -> {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-                    Spacer(Modifier.height(8.dp))
-                    GroupCard {
-                        Pick("Project", project.name, state.projects.map { it.path to it.name }) {
-                            projectPath = it
-                            checkoutPath = null
-                        }
-                        Hairline()
-                        Pick("Checkout", project.worktrees.firstOrNull { it.path == checkout }?.let(::treeLabel) ?: project.name, project.worktrees.map { it.path to treeLabel(it) }) { checkoutPath = it }
-                        Hairline()
-                        Pick("Agent", provider?.let { AgentName.label(it.id) } ?: if (offered == null) "Loading" else "None installed", agents.map { it.id to AgentName.label(it.id) }) { providerId = it }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    TextInput(
-                        prompt,
-                        hint = "What should it do?",
-                        label = "First message",
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 132.dp).clip(RoundedCornerShape(18.dp)).background(colors.surface)
-                            .border(1.dp, colors.line, RoundedCornerShape(18.dp)).padding(16.dp),
-                        keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    )
-                    problem?.let {
-                        Spacer(Modifier.height(12.dp))
-                        Text(it, style = Zoes.callout, color = colors.red)
-                        if (offered == null) {
-                            Text("Try again", style = Zoes.callout, color = colors.accent, modifier = Modifier.clickable { asked++ }.padding(vertical = 8.dp))
-                        }
+    val backdrop = rememberBackdrop()
+    Box(Modifier.fillMaxSize().background(colors.bg)) {
+        Box(Modifier.fillMaxSize().backdrop(backdrop).background(colors.bg)) {
+            AnimatedVisibility(launch == null, enter = fadeIn(Motion.easeOut(320)), exit = fadeOut(Motion.easeOut(320))) {
+                Crossfade(setup.draft.provider, animationSpec = Motion.easeOut(320), label = "scene") { Scenery(it) }
+            }
+        }
+        CompositionLocalProvider(LocalBackdrop provides backdrop) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+                if (launch == null) TopBar("New session", onBack = { if (drafted) discarding = true else onBack() })
+                else TopBar(launch.title, onBack, subtitle = launch.placeIn(setup.project))
+                EndedStrip(host)
+                Crossfade(launch != null, Modifier.weight(1f), Motion.easeOut(320), label = "sent") { sent ->
+                    if (sent && launch != null) {
+                        val text = launch.plan.spec.prompt
+                        StartingThread(
+                            launch, rise,
+                            onEdit = {
+                                setup.draft = (launch.draft ?: setup.draft).resumed(launch)
+                                val (typed, paths) = splitImages(launch.plan.spec.prompt.orEmpty())
+                                prompt.setTextAndPlaceCursorAtEnd(typed)
+                                host.picked.attachLanded(paths)
+                                host.launches.forget(started.orEmpty())
+                                started = null
+                            },
+                            onRetry = { host.launches.retry(started.orEmpty()) },
+                            sent = text?.let { { SentPrompt(it) } },
+                        )
+                    } else {
+                        SetupForm(setup, host, hosts, prompted = prompt.text.isNotBlank(), onPickHost = {
+                            host.picked.move(it.picked)
+                            hostId = it.id
+                        })
                     }
                 }
-                PrimaryButton(
-                    "Start session",
-                    onClick = {
-                        val launch = offered ?: return@PrimaryButton
-                        val agent = provider ?: return@PrimaryButton
-                        val spec = LaunchSpec(
-                            project = project.path,
-                            checkout = NewSession.checkout(checkout ?: project.path),
-                            provider = agent.id,
-                            access = NewSession.access(launch.defaultAccess, launch.phoneMaxAccess),
-                            plan = false,
-                            prompt = prompt.text.toString().trim().ifEmpty { null },
-                            chat = true,
-                        )
-                        starting = true
-                        problem = null
-                        scope.launch {
-                            try {
-                                onStarted(host.create(spec))
-                            } catch (e: DaemonError) {
-                                problem = e.message ?: "The session didn't start"
-                                starting = false
-                            }
-                        }
-                    },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    enabled = provider != null,
-                    busy = starting,
-                )
+                Column(
+                    Modifier.align(Alignment.CenterHorizontally).widthIn(max = 744.dp).padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (launch == null) Note(setup, refused, host.credentials.machineName)
+                    val density = LocalDensity.current
+                    Composer(
+                        if (launch == null) prompt else followUp, setup, starting = launch != null, onStart = ::start,
+                        ready = launch == null && setup.ready && !images.uploading && !images.failed,
+                        images = if (launch == null) images else emptyList(), picked = host.picked, onRefused = { refused = it },
+                        modifier = Modifier.onFocusChanged { typing = it.hasFocus }.onGloballyPositioned { composerTop = with(density) { it.positionInRoot().y.toDp() } },
+                    )
+                }
             }
         }
     }
+    if (discarding) DiscardDialog(onKeep = { discarding = false }, onDiscard = {
+        discarding = false
+        prompt.clearText()
+        onBack()
+    })
 }
 
-private fun treeLabel(tree: Worktree): String = when {
-    tree.branch.isEmpty() || tree.branch == tree.name -> tree.name
-    else -> "${tree.name} · ${tree.branch}"
+/** The agent's own sky over the choices, and its glow under the composer. */
+@Composable
+private fun Scenery(provider: String) {
+    val dark = Zoes.colors.dark
+    Box(Modifier.fillMaxSize()) {
+        DitherBackground(Dither.newSession(provider, dark), Modifier.fillMaxWidth().height(470.dp))
+        DitherBackground(Dither.composerGlow(provider, dark), Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(300.dp))
+    }
 }
 
 @Composable
-private fun Pick(label: String, value: String, options: List<Pair<String, String>>, onPick: (String) -> Unit) {
-    val colors = Zoes.colors
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Row(
-            Modifier.fillMaxWidth().clickable(enabled = options.size > 1) { open = true }.padding(horizontal = 16.dp, vertical = 15.dp),
-            verticalAlignment = Alignment.CenterVertically,
+private fun SetupForm(setup: Setup, host: HostModel, hosts: List<HostModel>, prompted: Boolean, onPickHost: (HostModel) -> Unit) {
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val still = reduceMotion()
+    val figure by animateDpAsState(if (typing) 0.dp else 96.dp, if (still) Motion.easeOut(0) else Motion.smooth(0.3), label = "figure")
+    val shown by animateFloatAsState(if (typing) 0f else 1f, if (still) Motion.easeOut(0) else Motion.smooth(0.3), label = "shown")
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(horizontal = 24.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(label, style = Zoes.body, color = colors.text2)
-            Spacer(Modifier.width(16.dp))
-            Text(value, style = Zoes.body, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
-            if (options.size > 1) {
-                Spacer(Modifier.width(6.dp))
-                ZIcon(R.drawable.ic_chevron_down, tint = colors.text3, size = 16.dp)
-            }
-        }
-        DropdownMenu(open, onDismissRequest = { open = false }, containerColor = colors.surface) {
-            options.forEach { (id, name) ->
-                DropdownMenuItem(text = { Text(name, style = Zoes.body, color = colors.text) }, onClick = {
-                    open = false
-                    onPick(id)
-                })
-            }
+            Box(Modifier.height(figure).clipToBounds().alpha(shown)) { Mascot(size = 76.dp) }
+            Column(Modifier.widthIn(max = 372.dp), Arrangement.spacedBy(12.dp)) { SetupChoices(setup, host, hosts, typing, prompted, onPickHost) }
         }
     }
+}
+
+/** Why Start waits: on the machine first, then on the draft. */
+@Composable
+private fun Note(setup: Setup, refused: String?, machine: String) {
+    val problem = setup.problem
+    val draftProblem = setup.draftProblem ?: refused
+    when {
+        !setup.state.online -> Banner("$machine isn't connected. Start turns on when it's back.")
+        problem != null -> Banner(problem, icon = R.drawable.ic_wifi_off, action = "Try Again", onAction = { setup.asked++ })
+        setup.offered == null -> Banner("Loading agents from $machine…")
+        draftProblem != null -> Box(Modifier.fillMaxWidth().card().heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 8.dp), Alignment.CenterStart) {
+            Text(draftProblem, style = Zoes.meta, color = Zoes.colors.red)
+        }
+    }
+}
+
+@Composable
+private fun Composer(
+    text: TextFieldState,
+    setup: Setup,
+    starting: Boolean,
+    ready: Boolean,
+    images: List<Attachment>,
+    picked: Attachments,
+    onRefused: (String?) -> Unit,
+    onStart: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = Zoes.colors
+    val haptics = rememberHaptics()
+    val agent = AgentName.label(setup.draft.provider)
+    var confirmingFull by remember { mutableStateOf(false) }
+    var confirmingStart by remember { mutableStateOf(false) }
+    val hint = if (starting) app.zoes.chat.Composer.PLACEHOLDER else "Message $agent"
+    val pickers = rememberAttachPickers { name, data -> onRefused(picked.attach(name, data)) }
+    ComposerBox(
+        text, hint, label = hint, modifier = modifier,
+        plus = {
+            PlusMenu(setup, pickers, enabled = !starting, onPick = {
+                if (AccessPill.confirms(it, setup.draft.access)) {
+                    haptics.warning()
+                    confirmingFull = true
+                } else {
+                    setup.pickAccess(it)
+                }
+            })
+        },
+        attached = {
+            if (images.isNotEmpty()) AttachmentStrip(images, locked = false, onDetach = picked::detach, onRetry = picked::retry)
+        },
+        trailing = {
+            Box(
+                Modifier.size(HitTarget).pressable(ready) {
+                    if (setup.draft.confirmsStart(setup.neverAsks)) {
+                        haptics.warning()
+                        confirmingStart = true
+                    } else {
+                        haptics.tap()
+                        onStart()
+                    }
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(32.dp).background(if (ready) colors.text else colors.fill, CircleShape), Alignment.Center) {
+                    ZIcon(R.drawable.ic_arrow_up, tint = if (ready) colors.textInverse else colors.text3, size = 17.dp, label = "Start")
+                }
+            }
+        },
+    )
+    if (confirmingFull) ConfirmFullAccess(setup.draft.provider, onDone = { confirmingFull = false }) { setup.pickAccess(Access.FULL) }
+    if (confirmingStart) ConfirmFullAccess(setup.draft.provider, onDone = { confirmingStart = false }, action = "Start with Full", onConfirm = onStart)
+}
+
+@Composable
+private fun PlusMenu(setup: Setup, pickers: AttachPickers, enabled: Boolean, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val access = setup.draft.access(setup.neverAsks)
+    val choices = AccessPill.choices.map { MenuItem(it.label, accessIcon(it.value), it.hint, checked = it.value == access) { onPick(it.value) } }
+    val attach = listOf(MenuItem("Photo Library", R.drawable.ic_image, onClick = pickers.photos), MenuItem("Choose File", R.drawable.ic_file, onClick = pickers.files))
+    // An agent that never asks before a tool has only Full, so nothing to pick.
+    val item = MenuItem("Access", accessIcon(access), value = AccessPill.label(access), enabled = !setup.neverAsks, submenu = listOf(MenuSection(choices)).takeIf { !setup.neverAsks })
+    Box {
+        Box(Modifier.size(HitTarget).alpha(if (enabled) 1f else 0.35f).fades(enabled) { open = !open }, Alignment.Center) {
+            ZIcon(R.drawable.ic_plus, size = 20.dp, label = "Attachments and access")
+        }
+        ZMenu(open, { open = false }, listOf(MenuSection(attach.takeIf { setup.state.hello?.has(Caps.FILES) == true }.orEmpty()), MenuSection(listOf(item))))
+    }
+}
+
+@Composable
+private fun DiscardDialog(onKeep: () -> Unit, onDiscard: () -> Unit) {
+    val colors = Zoes.colors
+    AlertDialog(
+        onDismissRequest = onKeep,
+        containerColor = colors.surface,
+        title = { Text("Discard this draft?", style = Zoes.headline, color = colors.text) },
+        confirmButton = { TextButton(onClick = onDiscard) { Text("Discard", style = Zoes.headline, color = colors.red) } },
+        dismissButton = { TextButton(onClick = onKeep) { Text("Keep Editing", style = Zoes.callout, color = colors.text) } },
+    )
 }

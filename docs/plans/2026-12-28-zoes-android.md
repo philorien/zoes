@@ -4,16 +4,22 @@ The first Android app: the part of the iPhone app that needs no new pocketd verb
 
 ## What ships, and what waits
 
+Every screen that ships follows the iPhone one: layout, text, transitions and animations.
+
 | Area | Ships | Waits |
 |---|---|---|
-| Pairing | Pairing link from the camera or pasted, the confirm step, every refusal's own message | In-app QR scanner, cloud sign-in |
+| Pairing | Onboarding, in-app QR scanner, pairing link pasted or opened, the confirm step, every refusal's own message | Cloud sign-in |
 | Connection | Connect, redial with backoff, redial on foreground, removed device, version too old on either side | |
-| Home | Machine switcher, sessions grouped Up next, Working and Recent, search, project filter | Pin, rename, close, swipe actions |
-| Chat | Prompts, replies in markdown, the steps of the work and each step's detail, todos, plans, notices, errors, copy a reply, older pages, send, send again, stop | Attachments, slash commands, model and access pickers, diffs, answering AskUserQuestion |
-| Asks | Allow once, the ask's own options, Deny | Deny with a message |
-| New session | Project, an existing checkout, agent, first message | New worktree, branch and PR pickers, model, effort, access |
-| Settings | Paired machines, forget, pair another, version | Appearance, notifications |
-| Elsewhere | | Terminal, git, GitHub, files, push notifications, widgets, tablet layout |
+| Home | Machine switcher, sessions by status or project, search, project filter, change counts, sessions on their way, swipe to close, pull to refresh | All machines at once, worktree list and its rename and delete, automations |
+| Chat | Streaming markdown with code and tables, steps, sub-agents and their map, turn details, todos, plans, notices, errors, queue and steer, goal, background work, context meter, links to files and the branch's pull request | Changes of one turn, images in replies, `/btw`, Send now, Edit from here, HTML preview, simulator |
+| Composer | Photos and files, `/` commands, `@` files, model, effort, access, expand | Camera, paste an image, MCP mentions |
+| Asks | Allow, the ask's own options, Deny with a message, AskUserQuestion | |
+| New session | Project or Thread, checkout, new worktree with its branch, agent, model, effort, access, images | Accounts |
+| Changes | Stage, discard, commit, amend, push, pull, diffs, history, compare, ask about lines | |
+| Files | Tree, go to file, code with find, images, SVG, markdown, ask about lines, share | HTML preview |
+| Pull request | Create, checks, reviewers, merge, comments with reply and resolve, send to a session, a project's list | Delete the worktree after merging |
+| Settings | Paired machines and their page, forget, pair another, appearance, version | Notifications |
+| Elsewhere | | Terminal, push notifications, widgets, tablet layout |
 
 ## Done when
 

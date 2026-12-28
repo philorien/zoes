@@ -47,6 +47,10 @@ object SessionText {
         is ToolDetail.Unknown -> "Wants to use ${p.toolName}"
     }
 
+    /** A read or a search is safe to answer from a list; what runs or changes something is answered where it shows in full. */
+    fun answersInPlace(p: PermissionRequest): Boolean =
+        p.options.isNullOrEmpty() && (p.detail is ToolDetail.Read || p.detail is ToolDetail.Search) && ask(p).length <= 200
+
     fun subject(p: PermissionRequest): String = when (val d = p.detail) {
         is ToolDetail.Shell -> d.command
         is ToolDetail.Read -> d.path

@@ -14,6 +14,13 @@ pub(super) const PHRASES: &[(&str, &str)] = &[
     ("Add to {}…", "添加到 {}…"),
     ("{} isn't signed in on {}. Sign in on that machine, then check again.", "{} 未在 {} 上登录。请在该机器上登录，然后再次检查。"),
     ("Check again", "再次检查"),
+    ("Copy command", "拷贝命令"),
+    ("{} isn't installed on {}. Install it there, then check again.", "{} 未安装在 {} 上。请在那里安装，然后再次检查。"),
+    ("{} isn't installed on {}. To install it, run: {}", "{} 未安装在 {} 上。要安装它，请运行：{}"),
+    (
+        "{} isn't installed on {}. Restart Zoes there if it isn't found after installing. To install it, run: {}",
+        "{} 未安装在 {} 上。如果安装后仍未找到，请在那里重启 Zoes。要安装它，请运行：{}",
+    ),
     ("{} isn't signed in on {}.", "{} 未在 {} 上登录。"),
     ("Sign in on {}", "在 {} 上登录"),
     ("On origin", "在 origin 上"),

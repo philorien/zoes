@@ -218,6 +218,10 @@ impl Desktop {
             Event::Delegations { agent, .. } | Event::Delegated { agent, .. } => Some(agent.clone()),
             _ => None,
         };
+        if let (true, Some(host)) = (connected, host) {
+            // The new-session page reads this to tell a missing CLI from a signed-out one.
+            self.outbox.host_providers(host);
+        }
         if connected {
             self.renames.connected(host);
             self.delegated_reconnected(host);

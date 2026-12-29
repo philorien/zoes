@@ -18,6 +18,8 @@ pub(crate) struct Side {
     pub(crate) offline: Option<crate::machine_notice::Note>,
     pub(crate) agent: String,
     pub(crate) signing_in: bool,
+    /// Whether the picked machine runs Windows.
+    pub(crate) windows: bool,
     pub(crate) machines: Vec<Machine>,
     pub(crate) host: Option<String>,
     pub(crate) blocker: Option<Blocker>,

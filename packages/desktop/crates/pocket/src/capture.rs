@@ -1152,6 +1152,19 @@ const STEPS: &[(&str, Step)] = &[
     }),
     ("form-space-devbox", |d, window, cx| d.pick_machine("devbox".into(), window, cx)),
     ("form-mac", |d, window, cx| d.pick_machine(String::new(), window, cx)),
+    // No agent's CLI is on this Mac, or none is on devbox.
+    ("form-no-agent", |d, _, cx| {
+        d.agents.providers = ["claude", "codex"].map(|id| agents::providers::ProviderInfo { id: id.into(), ..Default::default() }).to_vec();
+        cx.notify();
+    }),
+    ("form-devbox-no-agent", |d, window, cx| {
+        if let Some(p) = d.projects(cx).into_iter().find(|p| p.starts_with("//devbox/")) {
+            d.new_place(p, window, cx);
+        }
+        d.pick_machine("devbox".into(), window, cx);
+        d.agents.host_providers.insert("devbox".into(), vec![agents::providers::ProviderInfo { id: "claude".into(), ..Default::default() }]);
+        cx.notify();
+    }),
     // 10.0.4.12 is retrying, so the page holds its project and says why nothing starts.
     ("form-offline", |d, window, cx| {
         d.set_machine_filter(MachineFilter::Only(Space::Host("10-0-4-12".into())), cx);

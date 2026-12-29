@@ -436,6 +436,13 @@ impl Outboxes {
         }
     }
 
+    /// Asks host's pocketd which agents it finds.
+    pub fn host_providers(&self, host: &str) {
+        if let Some(out) = self.to(Some(host)) {
+            out.providers();
+        }
+    }
+
     /// Asks host's pocketd which agents it finds, after it reads its login shell again; false while its channel isn't open.
     pub fn host_providers_fresh(&self, host: &str) -> bool {
         self.to(Some(host)).map(|out| out.providers_fresh()).is_some()

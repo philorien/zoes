@@ -100,6 +100,7 @@ pub(crate) enum NewFormEvent {
     CancelGithub,
     SignInAgent,
     CheckAccounts,
+    CheckInstall,
     CancelAgent,
     HostAction(crate::machine_notice::Action),
     SandboxSettings,
@@ -763,6 +764,7 @@ impl Desktop {
             NewFormEvent::CancelGithub => self.cancel_setup_github(cx),
             NewFormEvent::CheckAccounts => self.check_accounts(self.draft_machine(cx).map(str::to_string), false, cx),
             NewFormEvent::SignInAgent => self.sign_in_draft_agent(window, cx),
+            NewFormEvent::CheckInstall => self.check_draft_install(cx),
             NewFormEvent::HostAction(action) => {
                 let host = self.new_form.read(cx).machine.clone();
                 self.machine_action(&host, *action, window, cx);
@@ -841,6 +843,16 @@ impl Desktop {
         Some(self.new_form.read(cx).machine.as_str()).filter(|m| !m.is_empty())
     }
 
+    /// Has the picked machine's pocketd look for agents again, and reads the accounts one just installed came with.
+    fn check_draft_install(&mut self, cx: &mut Context<Self>) {
+        let host = self.draft_machine(cx).map(str::to_string);
+        match &host {
+            Some(host) => _ = self.outbox.host_providers_fresh(host),
+            None => self.outbox.local.providers_fresh(),
+        }
+        self.check_accounts(host, false, cx);
+    }
+
     fn draft_blocker(&self, cx: &App) -> Option<Blocker> {
         let f = self.new_form.read(cx);
         let host = Some(f.machine.as_str()).filter(|m| !m.is_empty());
@@ -857,7 +869,11 @@ impl Desktop {
         {
             return Some(Blocker::Capability(note.into()));
         }
-        blocker(has_project, self.machine_reach(host), signed_in)
+        let installed = match host {
+            Some(host) => self.agents.host_has(host, &pick.provider),
+            None => Some(self.installed(&pick.provider)),
+        };
+        blocker(has_project, self.machine_reach(host), installed, signed_in)
     }
 
     pub(crate) fn pick_machine(&mut self, machine: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -1296,6 +1312,7 @@ impl Desktop {
             signing_in: self.accounts.signins.iter().any(|s| s.on(&host.map(str::to_string), &pick.provider)),
             machines,
             host: host.map(|h| self.host_name(h)),
+            windows: self.machine_windows(host),
             blocker: self.draft_blocker(cx).filter(|_| on_machine),
             project: repo.as_deref().map(project),
             projects,

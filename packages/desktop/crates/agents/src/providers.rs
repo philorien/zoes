@@ -542,6 +542,19 @@ pub const IDS: [&str; COUNT] = {
     ids
 };
 
+/// The command that installs `id` on a machine running Windows or not; empty when this build knows none for it.
+pub fn install_command(id: &str, windows: bool) -> &'static str {
+    let command = known(id).install.command;
+    match (windows, known(id).id) {
+        (false, _) => command,
+        (true, "claude") => "irm https://claude.ai/install.ps1 | iex",
+        (true, "codex") => r#"powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex""#,
+        // The rest are POSIX shell pipelines, but for the package managers, which run anywhere.
+        (true, _) if command.starts_with("curl") => "",
+        (true, _) => command,
+    }
+}
+
 /// Where `id` sits in `ALL`.
 pub fn index(id: &str) -> Option<usize> {
     IDS.iter().position(|p| *p == id)
@@ -602,6 +615,19 @@ mod tests {
         for (id, efforts, plan) in expected {
             let info = builtin_info(id);
             assert_eq!((info.efforts.iter().map(String::as_str).collect::<Vec<_>>(), info.plan, info.chat), (efforts.to_vec(), plan, None), "{id}");
+        }
+    }
+
+    #[test]
+    fn windows_is_never_told_to_pipe_into_a_posix_shell() {
+        assert_eq!(install_command("claude", false), "curl -fsSL https://claude.ai/install.sh | bash");
+        assert_eq!(install_command("claude", true), "irm https://claude.ai/install.ps1 | iex");
+        assert!(install_command("codex", true).contains("install.ps1"));
+        assert_eq!(install_command("opencode", true), "npm i -g opencode-ai");
+        assert_eq!(install_command("cursor", true), "");
+        for id in IDS {
+            let command = install_command(id, true);
+            assert!(!command.contains("| bash") && !command.contains("| sh"), "{id}: {command}");
         }
     }
 

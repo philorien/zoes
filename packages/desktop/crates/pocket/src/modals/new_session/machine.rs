@@ -2,6 +2,7 @@ pub(crate) use project::start::{Blocker, blocker};
 
 use super::side::Side;
 use super::{NewForm, NewFormEvent};
+use agents::providers;
 use agents::setup::Phase;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -30,6 +31,20 @@ fn ghost(id: &'static str, label: &str) -> Stateful<Div> {
 
 pub(super) fn button(id: &'static str, glyph: Option<&str>, label: String, primary: bool) -> Stateful<Div> {
     ui::button(id, if primary { ui::Variant::Primary } else { ui::Variant::Secondary }, glyph, label).h(px(26.)).px(px(11.)).text_size(px(12.5))
+}
+
+/// What the page says of an agent with no CLI on `machine`; the command ends it, so nothing runs into what is typed.
+fn install_note(agent: &str, machine: &str, command: &str, windows: bool) -> String {
+    if command.is_empty() {
+        return i18n::tf("{} isn't installed on {}. Install it there, then check again.", &[agent, machine]);
+    }
+    // Windows' pocketd keeps the PATH it started with, so a fresh install may need a restart to be found.
+    let template = if windows {
+        "{} isn't installed on {}. Restart Zoes there if it isn't found after installing. To install it, run: {}"
+    } else {
+        "{} isn't installed on {}. To install it, run: {}"
+    };
+    i18n::tf(template, &[agent, machine, command])
 }
 
 pub(super) fn note(lead: AnyElement, text: String, failed: bool) -> Div {
@@ -149,6 +164,23 @@ impl NewForm {
                     ),
                 )
             }
+            Some(Blocker::NotInstalled) => {
+                let command = providers::install_command(&side.agent, side.windows);
+                let text = install_note(provider_name(&side.agent), &m.name, command, side.windows);
+                Some(
+                    note(provider_icon(&side.agent, 15., TEXT).into_any_element(), text, false)
+                        .when(!command.is_empty(), |d| {
+                            d.child(
+                                button("form-agent-copy-install", None, i18n::t("Copy command").into(), false)
+                                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.into())))),
+                            )
+                        })
+                        .child(
+                            button("form-agent-install-check", None, i18n::t("Check again").into(), true)
+                                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(NewFormEvent::CheckInstall))),
+                        ),
+                )
+            }
             Some(Blocker::Agent) if m.direct => Some(
                 note(
                     provider_icon(&side.agent, 15., TEXT).into_any_element(),
@@ -173,5 +205,23 @@ impl NewForm {
             ),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::install_note;
+
+    #[test]
+    fn a_missing_cli_is_named_with_how_to_get_it() {
+        assert_eq!(
+            install_note("Claude Code", "This Mac", "curl -fsSL https://claude.ai/install.sh | bash", false),
+            "Claude Code isn't installed on This Mac. To install it, run: curl -fsSL https://claude.ai/install.sh | bash"
+        );
+        assert!(
+            install_note("Claude Code", "This PC", "irm x | iex", true)
+                .ends_with("Restart Zoes there if it isn't found after installing. To install it, run: irm x | iex")
+        );
+        assert_eq!(install_note("Cursor", "box", "", true), "Cursor isn't installed on box. Install it there, then check again.");
     }
 }

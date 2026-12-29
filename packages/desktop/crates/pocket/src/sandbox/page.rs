@@ -123,7 +123,7 @@ impl Desktop {
                     .child(column().when_some(s.prompt.as_deref(), |d, prompt| d.child(bubble(prompt)))),
             )
             .child(column().flex().flex_col().children(tray).child(composer));
-        crate::desktop::caption::set_strip(crate::desktop::caption::HAS_CAPTION);
+        crate::desktop::caption::set_strip(true);
         let (pad, toggle) = self.bar_start(12., cx);
         let bar = crate::desktop::chrome::drag_area(ui::page_bar()).absolute().top_0().left_0().right_0().pl(px(pad)).children(toggle);
         crate::panels::shell([body.into_any_element(), bar.into_any_element()], [])

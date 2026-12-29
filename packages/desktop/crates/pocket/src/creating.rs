@@ -814,7 +814,7 @@ impl Desktop {
         let has_terminal = c.terminal.as_ref().is_some_and(|t| self.workspaces.read(cx).get(&c.path).is_some_and(|w| w.tab_of(t).is_some()));
         self.creates.update(cx, |c, _| c.show(request, has_terminal));
         // No bar at the window's corner holds the caption buttons, so the strip does.
-        crate::desktop::caption::set_strip(crate::desktop::caption::HAS_CAPTION);
+        crate::desktop::caption::set_strip(true);
         let (pad, toggle) = self.bar_start(12., cx);
         let bar = crate::desktop::chrome::drag_area(ui::page_bar()).absolute().top_0().left_0().right_0().pl(px(pad)).children(toggle);
         crate::panels::shell([self.creates.clone().into_any_element(), bar.into_any_element()], [])

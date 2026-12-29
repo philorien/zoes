@@ -38,8 +38,8 @@ impl Welcome {
     /// Ahead of the keymap and of focus: Return takes the way in while the welcome covers the app.
     fn on_enter(cx: &mut Context<Self>) -> Subscription {
         let this = cx.entity().downgrade();
-        cx.intercept_keystrokes(move |ev, _, cx| {
-            if this.update(cx, |w, cx| w.enter(&ev.keystroke, cx)).unwrap_or(false) {
+        cx.intercept_keystrokes(move |ev, window, cx| {
+            if !window.has_active_prompt() && this.update(cx, |w, cx| w.enter(&ev.keystroke, cx)).unwrap_or(false) {
                 cx.stop_propagation();
             }
         })

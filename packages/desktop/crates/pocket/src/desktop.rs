@@ -1,3 +1,4 @@
+pub(crate) mod alert;
 pub(crate) mod alerts;
 pub(crate) mod caption;
 pub(crate) mod chrome;

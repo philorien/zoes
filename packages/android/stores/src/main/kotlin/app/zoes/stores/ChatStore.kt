@@ -99,6 +99,9 @@ class ChatStore(
 
     val state: StateFlow<ChatState> = _state.asStateFlow()
 
+    /** Prompts not yet the machine's, which only this store has. */
+    val unsent: Boolean get() = outgoing.isNotEmpty() || queue.waiting.isNotEmpty()
+
     fun on(event: ConnectionEvent) {
         when (event) {
             is ConnectionEvent.Connected -> load()

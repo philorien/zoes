@@ -72,7 +72,7 @@ fun CompareList(host: HostModel, tree: String, against: String, list: LazyListSt
                 }
                 if (compare.nextCursor != null) item("more") {
                     LaunchedEffect(compare.nextCursor, compare.loading) {
-                        if (!compare.loading && compare.error == null) git.loadCompare(tree, against, more = true)
+                        if (!compare.loading && compare.error == null) git.launch { loadCompare(tree, against, more = true) }
                     }
                     Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), Alignment.Center) { GradientSpinner(18.dp) }
                 }

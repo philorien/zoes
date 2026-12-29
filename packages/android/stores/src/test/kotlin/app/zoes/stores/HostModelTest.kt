@@ -17,6 +17,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -126,5 +128,18 @@ class HostModelTest {
         connected()
         val chat = withContext(thread) { host.chat("a1") }
         withContext(thread) { assertEquals(false, chat.send("   ")) }
+    }
+
+    @Test
+    fun `only open chats, the last few left and any with a prompt not sent yet are kept`() = timed {
+        withContext(thread) {
+            val open = host.chat("open")
+            val unsent = host.chat("unsent").also { it.send("later") }
+            val left = List(CHATS_KEPT + 1) { i -> host.chat("left$i").also { host.keepChats(setOf("open")) } }
+            assertSame(open, host.chat("open"))
+            assertSame(unsent, host.chat("unsent"))
+            assertSame(left.last(), host.chat("left$CHATS_KEPT"))
+            assertNotSame(left.first(), host.chat("left0"))
+        }
     }
 }

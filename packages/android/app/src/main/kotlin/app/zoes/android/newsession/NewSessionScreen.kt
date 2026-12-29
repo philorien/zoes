@@ -136,7 +136,7 @@ fun NewSessionScreen(first: HostModel, hosts: List<HostModel>, route: Route.NewS
         if (fresh) hosts.forEach { it.picked.clear() }
         fresh = false
     }
-    DisposableEffect(Unit) { onDispose { started?.let { host.launches.leave(it, followUp.text.toString()) } } }
+    DisposableEffect(host) { onDispose { started?.let { host.launches.leave(it, followUp.text.toString()) } } }
     BackHandler(enabled = drafted) { discarding = true }
     LaunchedEffect(launch?.error != null) { if (launch?.error != null) haptics.warning() }
     LaunchedEffect(launch?.agentId) {

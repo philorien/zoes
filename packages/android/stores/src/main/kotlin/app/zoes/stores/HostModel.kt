@@ -22,6 +22,9 @@ import okhttp3.OkHttpClient
 
 private const val RETRY_SHOWN_MS = 700L
 
+/** How many chats stay held once their screens are left. */
+internal const val CHATS_KEPT = 6
+
 /** One paired machine: its connection, what it last said, and the chats the phone has open on it. Used from `scope`'s thread only. */
 class HostModel(val credentials: Credentials, private val scope: CoroutineScope, http: OkHttpClient, private val drafts: Drafts = Drafts.None) {
     private val connection = DaemonConnection(
@@ -33,6 +36,9 @@ class HostModel(val credentials: Credentials, private val scope: CoroutineScope,
     private var retry: Job? = null
     private var retryStarted = 0L
     private val chats = mutableMapOf<String, ChatStore>()
+
+    /** Chats whose screens were left, the oldest first. */
+    private val released = mutableListOf<String>()
     private val composers = mutableMapOf<String, ComposerStore>()
     private val watched = mutableListOf<String>()
 
@@ -95,6 +101,16 @@ class HostModel(val credentials: Credentials, private val scope: CoroutineScope,
     fun chat(agentId: String): ChatStore = chats.getOrPut(agentId) {
         val agent = state.value.agent(agentId)
         ChatStore(agentId, connection, scope, resets = agent?.resets ?: 0, working = agent?.let(::onTurn) ?: false).also { if (state.value.online) it.load() }
+    }
+
+    /** Keeps the chats in `open`, those on the stack, and the last few left, so one opened again shows what it held at once. */
+    fun keepChats(open: Set<String>) {
+        released.removeAll { it in open }
+        released += chats.keys - open - released.toSet()
+        released.dropLast(CHATS_KEPT).filterNot { chats.getValue(it).unsent }.forEach {
+            chats -= it
+            released -= it
+        }
     }
 
     fun composer(agentId: String): ComposerStore = composers.getOrPut(agentId) { ComposerStore(agentId, connection, scope, id, drafts) }

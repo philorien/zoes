@@ -76,11 +76,12 @@ fun CommitComposer(git: GitStore, tree: String, changes: TreeChanges, enabled: B
     var note by remember { mutableStateOf<String?>(null) }
     var focused by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var sent by rememberSaveable { mutableStateOf("") }
     var seen by rememberSaveable { mutableIntStateOf(changes.committed) }
-    // The message goes once its commit lands, so a failed push leaves Push N as the retry, not a second commit.
+    // The message goes once its commit lands, so a failed push leaves Push N as the retry, not a second commit. What was typed since stays.
     LaunchedEffect(changes.committed) {
         if (changes.committed > seen) {
-            message.clearText()
+            if (message.text.toString() == sent) message.clearText()
             amend = false
         }
         seen = changes.committed
@@ -101,6 +102,7 @@ fun CommitComposer(git: GitStore, tree: String, changes: TreeChanges, enabled: B
                 focusManager.clearFocus()
                 haptics.tap()
                 val text = message.text.toString()
+                sent = text
                 git.launch { if (commit(tree, text, kind, step.all)) haptics.success() else haptics.warning() }
             }
         }

@@ -93,6 +93,8 @@ private fun Screens(app: AppModel, nav: Navigator) {
     val selected by app.selected.collectAsState()
     val saved = rememberScreenStates(nav.stack.map(Route::encoded))
     val pairing = { nav.pairing = Route.Pair(request = System.nanoTime()) }
+    val chats = nav.stack.filterIsInstance<Route.Chat>()
+    LaunchedEffect(hosts, chats) { hosts.forEach { host -> host.keepChats(chats.filter { it.hostId == host.id }.map { it.agentId }.toSet()) } }
 
     StackHost(nav) { route ->
         saved.SaveableStateProvider(route.encoded()) {

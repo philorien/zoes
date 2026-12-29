@@ -243,7 +243,13 @@ fun PromptBox(host: HostModel, agentId: String, store: ComposerStore, draft: Tex
                 keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 plus = {
                     var open by remember { mutableStateOf(false) }
-                    val pickers = rememberAttachPickers { name, read -> store.images.attach(name, store::say, read) }
+                    val pickers = rememberAttachPickers { name, read ->
+                        store.images.attach(name, onRefused = {
+                            // The send waited on this image too, so whether it goes without is the user's to say.
+                            armed = null
+                            store.say(it)
+                        }, read)
+                    }
                     Box(Modifier.heightIn(min = HitTarget)) {
                         PlusButton(enabled = armed == null) { open = !open }
                         if (agent != null) {

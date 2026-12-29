@@ -243,6 +243,8 @@ class GitStore(private val connection: DaemonConnection, private val scope: Coro
         fun settle(change: TreeCompare.() -> TreeCompare) = held.update { if (it.generation == generation) it.change().copy(loading = false) else it }
         try {
             val page = connection.request(ClientMessage.Compare(tree, against, cursor.takeIf { it > 0 })) as GitCompare
+            // The ref may have moved, which no tree's rev shows.
+            if (!more) diffs.keys.removeAll { it.tree == tree && it.at == DiffAt.Base(against) }
             settle { take(page, cursor, generation) }
         } catch (e: DaemonError) {
             settle { if ((e as? DaemonError.Server)?.error?.code == "unknown_ref") copy(missing = true) else copy(error = e.message) }

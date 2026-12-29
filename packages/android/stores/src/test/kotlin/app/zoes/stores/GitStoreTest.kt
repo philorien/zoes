@@ -210,4 +210,21 @@ class GitStoreTest {
         answer(every, "every")
         assertEquals(listOf("every"), host.git.history("/t").first { !it.loading }.commits.map { it.sha })
     }
+
+    @Test
+    fun `comparing again reads its diffs again, as the branch compared with may have moved`() = timed {
+        val peer = shown()
+        suspend fun compare() {
+            val read = async(thread) { host.git.loadCompare("/t", "main") }
+            peer.send("""{"type":"git.compare","id":${peer.next("git.compare")["id"]},"tree":"/t","against":"main","totals":{"files":1,"added":1,"removed":0},"files":[{"path":"a","status":"M"}]}""")
+            read.await()
+        }
+        compare()
+        val diff = async(thread) { host.git.diff("/t", "a", DiffAt.Base("main")) }
+        peer.send("""{"type":"git.diff","id":${peer.next("git.diff")["id"]},"tree":"/t","path":"a","language":"text","added":1,"removed":0,"lines":[{"k":"a","n":1,"t":"x"}]}""")
+        diff.await()
+        assertTrue(withContext(thread) { host.git.heldDiff("/t", "a", DiffAt.Base("main")) } != null)
+        compare()
+        assertEquals(null, withContext(thread) { host.git.heldDiff("/t", "a", DiffAt.Base("main")) })
+    }
 }

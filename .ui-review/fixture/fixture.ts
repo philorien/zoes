@@ -38,6 +38,9 @@
 // FIXTURE_HOST_LOCALS=1 (with FIXTURE_HOST_AGENTS) has devbox's pocketd keep Locals (locals.v1): it lists them and makes, renames and deletes them.
 // FIXTURE_CHAT=host-images (with FIXTURE_ONE_SIDEBAR and FIXTURE_MOVE=moved) gives the session on devbox a chat whose images are only there.
 // FIXTURE_CHAT=host-files (with the same) gives it a chat whose reply links a PDF that is only there.
+// FIXTURE_CHAT=worst-pdfs (with the same) links every PDF of pdfs.ts there instead, in /srv/pdfs, kept as files in <dir>/pdfs so a run can change
+// them; with FIXTURE_SANDBOX, a session's reply on a machine links two too. FIXTURE_HOST_OUTDATED=1 has devbox answer reads as a pocketd from before
+// host.portable.v1, which knows no offset.
 // FIXTURE_HOST_WRITE_FAILS=1 refuses each file written to devbox's attachments folder.
 // FIXTURE_HOST_GH=1 (with FIXTURE_HOST_FILES) gives devbox's app-ios a worktree, app-ios-login on fix/login, whose PR #42 only devbox's
 // `gh` account `work` can see, and app-ios has `work` chosen; its active account, `me`, can't see acme/app-ios.
@@ -112,6 +115,7 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { basename, dirname, join } from "node:path";
+import { PDFS } from "./pdfs";
 import { QUIET } from "./quiet";
 
 // In the order every list shows them, as agents::providers::ALL holds them.
@@ -336,8 +340,28 @@ const subagent = (rows: number): Item[] => [
   { id: "t2", kind: "tool", call: { toolUseId: "tu-big", name: "Agent", detail: { kind: "task", description: "Review every module" }, status: "running" } },
   ...Array.from({ length: rows }, (_, n) => ({ id: `s${n}`, kind: "tool", parentToolUseId: "tu-big", call: { toolUseId: `tu-s${n}`, name: "Read", detail: { kind: "read", path: `src/m${n}.rs` }, status: "ok", durationMs: 10 } })),
 ];
+const HOST_PDFS = process.env.FIXTURE_CHAT === "worst-pdfs" ? join(dir, "pdfs") : undefined;
+if (HOST_PDFS) {
+  mkdirSync(HOST_PDFS, { recursive: true });
+  for (const [name, make] of Object.entries(PDFS)) writeFileSync(join(HOST_PDFS, name), make());
+}
+const hostPdf = (path = "") => (HOST_PDFS && path.startsWith("/srv/pdfs/") ? join(HOST_PDFS, path.slice("/srv/pdfs/".length)) : undefined);
+// What pocketd answers for a file: its size and change, or up to `max` of its bytes from `offset`.
+const fileReply = (path: string, op: { op: string; offset?: number; max?: number }, parts = true) => {
+  const st = statSync(path, { throwIfNoEntry: false });
+  if (op.op === "fs.stat") return st ? { exists: true, dir: false, size: st.size, mtime: Math.floor(st.mtimeMs) } : { exists: false };
+  if (!st) return { ev: "error", error: "no such file" };
+  const from = (parts && op.offset) || 0;
+  const part = readFileSync(path).subarray(from, from + (op.max ?? st.size));
+  return { data: part.toString("base64"), size: st.size, truncated: st.size > from + part.length };
+};
+const worstPdfs = (): Item[] => [
+  { id: "u1", kind: "user", text: "Send me every PDF on this machine." },
+  { id: "a1", kind: "assistant", text: Object.keys(PDFS).map((name) => `[${name}](</srv/pdfs/${name.replace(/[%#?]/g, encodeURIComponent)}>)`).join("\n") },
+  { id: "r1", kind: "result", ok: true, durationMs: 5_300 },
+] as Item[];
 const chatItems = (name: string): Item[] =>
-  /^perf-\d+$/.test(name) ? perf(Number(name.slice(5))) : /^subagent-\d+$/.test(name) ? subagent(Number(name.slice(9))) : JSON.parse(readFileSync(join(import.meta.dir, "chat", `${name}.json`), "utf8").replaceAll("{repo}", join(import.meta.dir, "..", "..")));
+  name === "worst-pdfs" ? worstPdfs() : /^perf-\d+$/.test(name) ? perf(Number(name.slice(5))) : /^subagent-\d+$/.test(name) ? subagent(Number(name.slice(9))) : JSON.parse(readFileSync(join(import.meta.dir, "chat", `${name}.json`), "utf8").replaceAll("{repo}", join(import.meta.dir, "..", "..")));
 const conversation = process.env.FIXTURE_CONVERSATION;
 const firstChat = chatItems(process.env.FIXTURE_CHAT ?? "every-tool-kind");
 const seqs = new Map<string, number>();
@@ -689,7 +713,7 @@ const sandboxHost = (m: SandboxMachine, link: Host["link"]) => {
   const here = () => sandboxOn(m).filter((s) => s.agentId);
   const agent = (s: Sandbox) => ({ ...summaries[0], id: id(s), terminalId: id(s), title: s.prompt ?? "New session", cwd: s.worktree!, provider: s.provider, status: sandboxBusy.has(s) ? "working" : "idle", pinned: false, chatOnly: true, createdAt: now - 14 * 60_000, updatedAt: now - 2 * 60_000 });
   const terminals = () => here().map((s) => ({ id: id(s), cmd: s.provider, args: [], cwd: s.worktree, local: "" }));
-  const said = (s: Sandbox) => [{ id: "asked", kind: "user", text: s.prompt }, { id: "said", kind: "assistant", text: sandboxBusy.has(s) ? "I'm reading the code around it first." : "The redirect now keeps the path you came from. The login tests pass." }, ...(sandboxBusy.has(s) ? [] : [{ id: "done", kind: "result", ok: true, durationMs: 12_000 }])] as Item[];
+  const said = (s: Sandbox) => [{ id: "asked", kind: "user", text: s.prompt }, { id: "said", kind: "assistant", text: sandboxBusy.has(s) ? "I'm reading the code around it first." : "The redirect now keeps the path you came from. The login tests pass." + (HOST_PDFS ? "\n\n[scan-16MB-and-a-byte.pdf](/srv/pdfs/scan-16MB-and-a-byte.pdf)\n[link.pdf](/srv/pdfs/link.pdf)" : "") }, ...(sandboxBusy.has(s) ? [] : [{ id: "done", kind: "result", ok: true, durationMs: 12_000 }])] as Item[];
   const folders = () => [...new Set(here().map((s) => s.folder!))];
   const trees = (repo: string) => [{ path: repo, branch: "main", isMain: true }, ...here().filter((s) => s.folder === repo).map((s) => ({ path: s.worktree!, branch: s.branch ?? "session", isMain: false }))];
   const lists = (send: (msg: object) => void) => {
@@ -757,11 +781,12 @@ const sandboxHost = (m: SandboxMachine, link: Host["link"]) => {
       for (const line of lines.filter(Boolean)) {
         const op = JSON.parse(line);
         const answer = (msg: object) => c.write(JSON.stringify({ id: op.id, ...msg }) + "\n");
-        if (op.op === "status") answer({ ev: "status", status: { hostId: m.hostId, os: "linux", arch: "x64", userHome: SANDBOX_HOME, shell: "/bin/bash", name: m.name, caps: ["exec.v1", "fs.v1"] } });
+        if (op.op === "status") answer({ ev: "status", status: { hostId: m.hostId, os: "linux", arch: "x64", userHome: SANDBOX_HOME, shell: "/bin/bash", name: m.name, caps: ["exec.v1", "fs.v1", "host.portable.v1"] } });
         else if (op.op === "list") answer({ ev: "terminals", items: terminals() });
         else if (op.op === "attach") answer({ ev: "snapshot", cols: 140, rows: ROWS, data: "" });
         else if (op.op === "detach" || op.op === "resize") answer({});
-        else if (op.op === "exec" && h.link.state === "asleep") answer({ ev: "error", error: "asleep" });
+        else if (["exec", "fs.read", "fs.stat"].includes(op.op) && h.link.state === "asleep") answer({ ev: "error", error: "asleep" });
+        else if (["fs.read", "fs.stat"].includes(op.op) && hostPdf(op.path)) answer(fileReply(hostPdf(op.path)!, op));
         else if (op.op === "exec" && op.argv[3] === "worktree") {
           const listed = folders().flatMap(trees).map((t) => `worktree ${t.path}\nHEAD ${"0".repeat(40)}\nbranch refs/heads/${t.branch}\n\n`).join("");
           answer({ ev: "exec", stdout: Buffer.from(listed).toString("base64") });
@@ -1327,7 +1352,7 @@ createServer((c) =>
 const hostFile = (path = "") => {
   const name = path.match(/^\/home\/dev\/shots\/(\w+\.png)$/)?.[1];
   const file = path === "/home/dev/out/Q3 report.pdf" ? join(import.meta.dir, "files/q3-report.pdf") : name && join(import.meta.dir, "../../packages/desktop/crates/theme/assets/pixel", name);
-  return file && statSync(file, { throwIfNoEntry: false }) ? readFileSync(file) : undefined;
+  return hostPdf(path) ?? (file && statSync(file, { throwIfNoEntry: false }) ? file : undefined);
 };
 const HOST_FILES: Record<string, string[] | string> = {
   "/": ["etc/", "home/", "opt/"],
@@ -1566,11 +1591,10 @@ if (process.env.FIXTURE_HOST_FILES) {
         const file = hostFile(op.path);
         let gh: ReturnType<typeof hostGh> = null;
         if (op.op === "status" && statusFails > 0) statusFails--, reply({ ev: "error", error: "pocketd is starting" });
-        else if (op.op === "status") reply({ ev: "status", status: { hostId: "devbox", os: "linux", arch: "arm64", userHome: "/home/dev", shell: "/bin/bash", name: "devbox", caps: ["exec.v1", "fs.v1", ...(process.env.FIXTURE_STATS_OLD ? [] : ["stats.v1"])] } });
+        else if (op.op === "status") reply({ ev: "status", status: { hostId: "devbox", os: "linux", arch: "arm64", userHome: "/home/dev", shell: "/bin/bash", name: "devbox", caps: ["exec.v1", "fs.v1", ...(process.env.FIXTURE_STATS_OLD ? [] : ["stats.v1"]), ...(HOST_PDFS && !process.env.FIXTURE_HOST_OUTDATED ? ["host.portable.v1"] : [])] } });
         else if (op.op === "stats") reply({ ev: "stats", stats: statsReading("devbox", !!op.procs) });
         else if (op.op === "fs.list" && Array.isArray(body)) reply({ entries: body.map((n) => hostEntryOf(op.path, n)) });
-        else if (op.op === "fs.read" && file) reply({ data: file.toString("base64"), size: file.length });
-        else if (op.op === "fs.stat" && file) reply({ exists: true, dir: false, size: file.length });
+        else if (["fs.read", "fs.stat"].includes(op.op) && file) reply(fileReply(file, op, !process.env.FIXTURE_HOST_OUTDATED));
         else if (op.op === "fs.read" && typeof body === "string") reply({ data: Buffer.from(body).toString("base64") });
         else if (op.op === "fs.stat") reply({ exists: body !== undefined, dir: Array.isArray(body), size: typeof body === "string" ? body.length : 0 });
         else if (op.op === "fs.mkdir") (HOST_FILES[op.path] ??= []), reply({});

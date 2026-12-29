@@ -2,11 +2,13 @@ mod code;
 mod markdown;
 mod video;
 
+use crate::browser::surface;
+use crate::chat::files;
 use crate::desktop::Desktop;
 use crate::desktop::chrome::empty;
 use crate::explorer::mermaid::Diagrams;
 use crate::fs::fs_for;
-use crate::git_ui::diff::detail::is_preview;
+use crate::git_ui::diff::detail::{FILES_PREVIEW, is_preview};
 use crate::syntax::language_for;
 use crate::util::basename;
 use code::{Mark, code_pane, gutter};
@@ -18,9 +20,9 @@ use markdown::markdown_pane;
 use std::collections::HashMap;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use store::prefs::files::{Autosave, Files};
 use theme::*;
 use ui::Segment;
@@ -31,6 +33,8 @@ use workspace::{Doc, Tab};
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
 /// Each keystroke copies the whole text out of the editor to keep the draft, ~0.8ms a megabyte, so past this a file only previews.
 const MAX_EDIT_BYTES: usize = 4 * 1024 * 1024;
+
+const LOADING_AFTER: Duration = Duration::from_millis(500);
 
 /// A file's size and last change. Git refreshes load every shown file, so one whose stamp holds isn't read again.
 pub type Stamp = (u64, SystemTime);
@@ -43,11 +47,22 @@ pub enum Preview {
     Image(Option<Arc<Image>>),
     /// Played by a web page streaming from its path, so it has no size limit.
     Video,
-    /// Drawn by a web page from this file here: the PDF itself, or the copy made of a host's.
-    Pdf(PathBuf),
+    /// Drawn by a web page from this file here: the PDF itself, or the copy made of a host's, as it was at the stamp.
+    Pdf(PathBuf, Option<Stamp>),
     Binary(u64),
     TooLarge(u64),
     Unreadable,
+}
+
+impl Preview {
+    /// The stamp to keep for a file read at `stamp`, so what didn't come is asked for again.
+    fn read_at(&self, stamp: Option<Stamp>) -> Option<Stamp> {
+        match self {
+            Preview::Unreadable => None,
+            Preview::Pdf(_, drawn) => *drawn,
+            _ => stamp,
+        }
+    }
 }
 
 /// Text unless the first 8 KB hold a NUL byte or the bytes aren't UTF-8.
@@ -64,9 +79,6 @@ fn decode(bytes: Vec<u8>) -> Preview {
 fn classify(path: &str, len: u64, remote: bool) -> Option<Preview> {
     if is_video(path) && !remote {
         return Some(Preview::Video);
-    }
-    if draws_pdf(path) && !remote {
-        return Some(Preview::Pdf(path.into()));
     }
     if len > if remote { MAX_BYTES.min(git::MAX_READ as u64) } else { MAX_BYTES } {
         return Some(Preview::TooLarge(len));
@@ -106,8 +118,32 @@ pub(crate) fn image_format(path: &str) -> Option<ImageFormat> {
     })
 }
 
-/// What Explore can show for the file at `path`; a host's PDF is copied into `copies` for a page to draw.
-pub fn preview(path: &str, copies: &Path) -> Preview {
+pub(crate) fn copies_pdf(path: &str) -> bool {
+    draws_pdf(path) && hosts::split(path).0.is_some()
+}
+
+/// The PDF at `path`, a host's as its copy in `copies`: the last one when the host is away or drops this one.
+fn pdf(path: &str, stamp: Option<Stamp>, copies: &Path) -> Preview {
+    if !copies_pdf(path) {
+        return if stamp.is_some() { Preview::Pdf(path.into(), stamp) } else { Preview::Unreadable };
+    }
+    let fs = fs_for(path);
+    let last = || files::pdf_copy(path, copies).map_or(Preview::Unreadable, |(copy, at)| Preview::Pdf(copy, Some(at)));
+    let Some(at @ (len, _)) = stamp else {
+        // An away host's file counts as existing; one the host says is gone does not.
+        return if fs.exists(Path::new(path)) { last() } else { Preview::Unreadable };
+    };
+    if len > MAX_BYTES.min(fs.copies_up_to()) {
+        return Preview::TooLarge(len);
+    }
+    files::copy_pdf(path, at, copies).map_or_else(|_| last(), |copy| Preview::Pdf(copy, stamp))
+}
+
+/// What Explore can show for the file at `path`, last changed at `stamp`; a host's PDF is copied into `copies` for a page to draw.
+pub fn preview(path: &str, stamp: Option<Stamp>, copies: &Path) -> Preview {
+    if draws_pdf(path) {
+        return pdf(path, stamp, copies);
+    }
     let remote = hosts::split(path).0.is_some();
     let mut shown = None;
     match fs_for(path).read(Path::new(path), |len| {
@@ -116,7 +152,6 @@ pub fn preview(path: &str, copies: &Path) -> Preview {
     }) {
         Ok(Some(bytes)) => match image_format(path).filter(|_| shown.is_some()) {
             Some(format) => Preview::Image(Some(Arc::new(Image::from_bytes(format, bytes)))),
-            None if draws_pdf(path) => crate::chat::files::keep(path, &bytes, copies).map_or(Preview::Unreadable, Preview::Pdf),
             None => decode(bytes),
         },
         Ok(None) => shown.unwrap_or(Preview::Unreadable),
@@ -127,12 +162,13 @@ pub fn preview(path: &str, copies: &Path) -> Preview {
 /// What a file shows as, `None` while it still has the stamp `known`, and its diff against HEAD when git reports it changed.
 pub fn load(path: &str, changed: bool, known: Option<Stamp>, copies: &Path) -> (String, Option<Preview>, Option<Stamp>, Vec<Line>) {
     let stamp = fs_for(path).stamp(Path::new(path));
-    let preview = (stamp.is_none() || stamp != known).then(|| preview(path, copies));
+    let preview = (stamp.is_none() || stamp != known).then(|| preview(path, stamp, copies));
+    let read = preview.as_ref().map_or(stamp, |p| p.read_at(stamp));
     let dir = Path::new(path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     // Git reads at most `MAX_READ` of the file, so a larger one would diff as if emptied.
     let fits = stamp.is_none_or(|(len, _)| len <= git::MAX_READ as u64);
     let diff = if changed && fits { git::file_diff(&hosts::runner_for(&dir), &dir, path) } else { Vec::new() };
-    (path.to_string(), preview, stamp, diff)
+    (path.to_string(), preview, read, diff)
 }
 
 /// `path` relative to `root`, or whole when it lies outside.
@@ -218,6 +254,8 @@ pub struct FilePane<V = Views> {
     pub(crate) stamp: Option<Stamp>,
     pub(crate) diff: Vec<git::Line>,
     pub(crate) stale: bool,
+    /// When a host's PDF still on its way here was asked for.
+    copying: Option<Instant>,
     pub(crate) code_file: Option<String>,
     pub(crate) code_text: SharedString,
     /// What git changed in the text the editor holds.
@@ -236,6 +274,7 @@ impl<V> Default for FilePane<V> {
             stamp: None,
             diff: Vec::new(),
             stale: false,
+            copying: None,
             code_file: None,
             code_text: SharedString::default(),
             marks: Rc::default(),
@@ -254,6 +293,7 @@ impl<V> FilePane<V> {
             self.stamp = None;
             self.diff.clear();
             self.stale = true;
+            self.copying = None;
             self.md_source = source;
         }
     }
@@ -263,6 +303,7 @@ impl<V> FilePane<V> {
         if self.file.as_ref() != Some(&path) {
             return false;
         }
+        self.copying = None;
         let fresh = lines != self.diff || preview.as_ref().is_some_and(|p| self.preview.as_ref() != Some(p));
         self.stale |= fresh;
         if let Some(preview) = preview {
@@ -270,6 +311,19 @@ impl<V> FilePane<V> {
         }
         self.diff = lines;
         fresh
+    }
+
+    /// The file to load and, for a host's PDF, the stamp it shows; `None` while that PDF is still on its way.
+    pub fn start_load(&mut self) -> Option<(String, Option<Stamp>)> {
+        let path = self.file.clone()?;
+        if !copies_pdf(&path) {
+            return Some((path, None));
+        }
+        if self.copying.is_some() {
+            return None;
+        }
+        self.copying = Some(Instant::now());
+        Some((path, self.stamp))
     }
 
     pub fn text(&self) -> Option<&SharedString> {
@@ -354,6 +408,12 @@ impl<V> PreviewState<V> {
         self.panes.get_mut(&pane).is_some_and(|f| f.apply(file))
     }
 
+    /// Whether `pane` draws a PDF that `now` is a newer version of.
+    fn redraws(&self, pane: PaneId, now: Option<&Preview>) -> bool {
+        let was = self.pane(pane).and_then(|f| f.preview.as_ref());
+        matches!((was, now), (Some(Preview::Pdf(..)), Some(Preview::Pdf(..)))) && was != now
+    }
+
     pub fn body(&self, pane: PaneId) -> Body {
         let Some(f) = self.pane(pane) else { return Body::Blank };
         match &f.preview {
@@ -363,10 +423,11 @@ impl<V> PreviewState<V> {
             _ if f.file.as_deref().is_some_and(|p| self.dirty(p)) => Body::Code,
             Some(Preview::Image(bytes)) => Body::Image(bytes.clone()),
             Some(Preview::Video) => Body::Video,
-            Some(Preview::Pdf(at)) => Body::Pdf(at.clone()),
+            Some(Preview::Pdf(at, _)) => Body::Pdf(at.clone()),
             Some(Preview::Binary(n)) => Body::Note(format!("Binary file · {}", size(*n as usize))),
             Some(Preview::TooLarge(n)) => Body::Note(format!("Too large to preview · {}", size(*n as usize))),
             Some(Preview::Unreadable) => Body::Note("This file can't be shown.".into()),
+            None if f.copying.is_some_and(|since| since.elapsed() >= LOADING_AFTER) => Body::Note("Loading…".into()),
             None => Body::Blank,
         }
     }
@@ -436,7 +497,7 @@ impl<V> PreviewState<V> {
     pub fn move_files(&mut self, from: &str, to: &str) {
         for f in self.panes.values_mut() {
             if let Some(moved) = f.file.as_deref().and_then(|p| workspace::moved(p, from, to)) {
-                (f.file, f.stale) = (Some(moved), true);
+                (f.file, f.stale, f.copying) = (Some(moved), true, None);
             }
         }
         self.drafts = self.drafts.drain().map(|(p, text)| (workspace::moved(&p, from, to).unwrap_or(p), text)).collect();
@@ -452,6 +513,7 @@ pub(crate) enum PreviewEvent {
     Edited { flipped: Option<String>, unsaved: bool },
     Blurred(PaneId),
     Offer { pane: PaneId, at: Point<Pixels> },
+    Page(web::Event),
 }
 
 pub(crate) struct Previews {
@@ -475,6 +537,17 @@ impl Deref for Previews {
 impl Previews {
     pub(crate) fn new() -> Self {
         Self { state: PreviewState::default(), look: look(&Files::default()), code_size: 0, views: HashMap::new(), videos: Videos::default() }
+    }
+
+    /// [`PreviewState::apply`], and the page of a PDF that changed draws it again.
+    pub(crate) fn land(&mut self, pane: PaneId, file: (String, Option<Preview>, Option<Stamp>, Vec<Line>)) -> bool {
+        let path = file.0.clone();
+        let changed = self.redraws(pane, file.1.as_ref());
+        let fresh = self.state.apply(pane, file);
+        if changed && let Some(Ok(page)) = self.videos.page(pane, &path) {
+            page.reload();
+        }
+        fresh
     }
 
     /// Parks the pages under a cover, `picture`-ing each as the cover begins. Returns the pictures to free.
@@ -501,7 +574,7 @@ impl Previews {
 
     pub(crate) fn view(&mut self, pane: PaneId, cx: &mut Context<Self>) -> Entity<FileView> {
         let model = cx.weak_entity();
-        self.views.entry(pane).or_insert_with(|| cx.new(|_| FileView { pane, model })).clone()
+        self.views.entry(pane).or_insert_with(|| cx.new(|cx| FileView { pane, model, focus: cx.focus_handle() })).clone()
     }
 
     pub(crate) fn retain_panes(&mut self, panes: &[PaneId]) {
@@ -581,6 +654,7 @@ impl Previews {
 pub(crate) struct FileView {
     pane: PaneId,
     model: WeakEntity<Previews>,
+    focus: FocusHandle,
 }
 
 impl FileView {
@@ -603,7 +677,8 @@ impl FileView {
     }
 
     /// The pane's web page for `path`, opened on the file `at`: playing its video or drawing its HTML or PDF, parked under menus and sheets.
-    fn page(model: &Entity<Previews>, pane: PaneId, path: &str, at: &str, failed: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn page(&self, model: &Entity<Previews>, path: &str, at: &str, failed: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let pane = self.pane;
         let (wants, parked, shot) = model.update(cx, |m, _| (m.videos.wants(pane, path), m.videos.parked, m.videos.shot(pane).cloned()));
         if wants {
             let (weak, path, at, parent) = (model.downgrade(), path.to_string(), at.to_string(), web::Parent::of(&*window));
@@ -612,31 +687,31 @@ impl FileView {
                 if !weak.read_with(cx, |m, _| m.videos.opening(pane, &path)).unwrap_or(false) {
                     return;
                 }
-                // A page the app draws needs a redraw for each new frame.
-                let (painted, mut frames) = futures::channel::mpsc::unbounded::<()>();
-                let sink = move |ev| {
-                    if matches!(ev, web::Event::Painted) {
-                        let _ = painted.unbounded_send(());
-                    }
-                };
+                let (posted, mut events) = futures::channel::mpsc::unbounded();
+                let sink = move |ev| _ = posted.unbounded_send(ev);
                 let page = match parent {
                     Some(parent) => web::Page::new(&web::file_url(&at), &parent, None, false, sink)
                         .map(|p| Rc::new(crate::browser::Surface::new(p)))
                         .map_err(|e| e.to_string()),
                     None => Err("the window has no handle".into()),
                 };
-                if web::OFFSCREEN {
-                    let this = this.clone();
-                    cx.spawn(async move |cx| {
-                        while futures::StreamExt::next(&mut frames).await.is_some() {
-                            while frames.try_recv().is_ok() {}
-                            if this.update(cx, |_, cx| cx.notify()).is_err() {
-                                break;
-                            }
-                        }
-                    })
-                    .detach();
+                if let Ok(page) = &page {
+                    page.set_links_out(draws_pdf(&path));
                 }
+                let model = weak.clone();
+                cx.spawn(async move |cx| {
+                    while let Some(ev) = futures::StreamExt::next(&mut events).await {
+                        let told = match ev {
+                            // A page the app draws needs a redraw for each new frame.
+                            web::Event::Painted => this.update(cx, |_, cx| cx.notify()),
+                            ev => model.update(cx, |_, cx| cx.emit(PreviewEvent::Page(ev))),
+                        };
+                        if told.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
                 _ = weak.update(cx, |m, cx| {
                     m.videos.opened(pane, &path, page);
                     cx.notify();
@@ -650,8 +725,7 @@ impl FileView {
             Some(Ok(page)) => Rc::downgrade(page),
         };
         if web::OFFSCREEN {
-            let place = crate::browser::surface::canvas(page, None, |_, _, _| {});
-            return frame().relative().bg(crate::panels::pane_fill()).child(place).into_any_element();
+            return self.drawn_page(page).into_any_element();
         }
         let place = canvas(
             |_, _, _| {},
@@ -667,6 +741,34 @@ impl FileView {
         .absolute()
         .size_full();
         frame().relative().bg(crate::panels::pane_fill()).child(place).children(shot.map(|shot| img(shot).absolute().inset_0().size_full())).into_any_element()
+    }
+
+    /// A page the app draws, which takes the keys once pressed, as for a locked PDF's password.
+    fn drawn_page(&self, page: Weak<crate::browser::Surface>) -> Div {
+        let (held, focused) = (page.clone(), self.focus.clone());
+        let place = surface::canvas(page.clone(), Some(self.focus.clone()), move |_, window, _| {
+            let Some(page) = held.upgrade() else { return };
+            if focused.is_focused(window) { page.take_keys() } else { page.give_keys() }
+        });
+        let (down, up, edited) = (page.clone(), page.clone(), page);
+        frame()
+            .relative()
+            .bg(crate::panels::pane_fill())
+            .key_context(crate::browser::CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(move |edit: &crate::actions::PageEdit, _, cx| {
+                if let Some(page) = edited.upgrade() {
+                    crate::browser::view::paste_or_edit(&page, edit.0, cx);
+                }
+            })
+            .on_key_down(move |e: &KeyDownEvent, _, _| {
+                surface::key(&down, surface::key_down(e));
+                if let Some(text) = crate::chat::composer::typed_text(&e.keystroke) {
+                    surface::key(&down, web::Input::Text(text));
+                }
+            })
+            .on_key_up(move |e: &KeyUpEvent, _, _| surface::key(&up, surface::key_up(e)))
+            .child(place)
     }
 }
 
@@ -715,9 +817,9 @@ impl Render for FileView {
                         .object_fit(ObjectFit::Contain),
                 )
                 .into_any_element(),
-            Body::Video => Self::page(&model, pane, &path, &path, "This video can't play", window, cx),
-            Body::Pdf(at) => Self::page(&model, pane, &path, &at.to_string_lossy(), "This PDF can't show", window, cx),
-            Body::Page => Self::page(&model, pane, &path, &path, "This page can't show", window, cx),
+            Body::Video => self.page(&model, &path, &path, "This video can't play", window, cx),
+            Body::Pdf(at) => self.page(&model, &path, &at.to_string_lossy(), "This PDF can't show", window, cx),
+            Body::Page => self.page(&model, &path, &path, "This page can't show", window, cx),
             Body::Note(note) => empty(note).into_any_element(),
             Body::Blank => div().flex_1().into_any_element(),
         };
@@ -731,7 +833,7 @@ impl Render for FileView {
 }
 
 impl Desktop {
-    pub(crate) fn on_preview_event(&mut self, _: Entity<Previews>, ev: &PreviewEvent, cx: &mut Context<Self>) {
+    pub(crate) fn on_preview_event(&mut self, _: &Entity<Previews>, ev: &PreviewEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             PreviewEvent::Edited { flipped, unsaved } => {
                 if let Some(file) = flipped {
@@ -760,6 +862,12 @@ impl Desktop {
                 }
             }
             PreviewEvent::Offer { pane, at } => self.offer_chat(*pane, *at, cx),
+            PreviewEvent::Page(web::Event::Open(url)) if self.store.terminal.system_browser => cx.open_url(url),
+            PreviewEvent::Page(web::Event::Open(url)) => self.open_browser(Some(url.clone()), window, cx),
+            PreviewEvent::Page(web::Event::External(url)) => self.ask_external(url.clone(), window, cx),
+            PreviewEvent::Page(web::Event::Copied(text)) => cx.write_to_clipboard(ClipboardItem::new_string(text.clone())),
+            PreviewEvent::Page(web::Event::Download(d)) => self.downloaded(d.clone(), cx),
+            PreviewEvent::Page(_) => {}
         }
     }
 
@@ -806,13 +914,20 @@ impl Desktop {
     }
 
     pub fn load_file(&mut self, pane: PaneId, cx: &mut Context<Self>) {
-        let Some(path) = self.preview.read(cx).file(pane).map(str::to_string) else { return };
+        let Some((path, known)) = self.preview.update(cx, |p, _| p.state.panes.get_mut(&pane).and_then(FilePane::start_load)) else { return };
+        if copies_pdf(&path) && known.is_none() {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(LOADING_AFTER).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
         let (changed, copies) = (self.file_status(&path, cx).is_some(), self.pdf_copies());
-        let task = cx.background_executor().spawn(async move { load(&path, changed, None, &copies) });
+        let task = cx.background_executor().spawn(async move { load(&path, changed, known, &copies) });
         cx.spawn(async move |this, cx| {
             let file = task.await;
             this.update(cx, |d, cx| {
-                if d.preview.update(cx, |p, _| p.state.apply(pane, file)) {
+                if d.preview.update(cx, |p, _| p.land(pane, file)) {
                     cx.notify();
                 }
             })
@@ -824,7 +939,7 @@ impl Desktop {
     /// Parks video pages under overlays, and drops those no longer shown.
     pub(crate) fn sync_videos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let covered = self.covers_pages(cx);
-        let shown: Vec<(PaneId, String)> = match self.session_tree(cx).and_then(|t| self.workspaces.read(cx).get(&t)) {
+        let mut shown: Vec<(PaneId, String)> = match self.session_tree(cx).and_then(|t| self.workspaces.read(cx).get(&t)) {
             Some(w) if !self.preview.read(cx).videos.is_empty() => w
                 .shown()
                 .into_iter()
@@ -835,6 +950,9 @@ impl Desktop {
                 .collect(),
             _ => Vec::new(),
         };
+        if self.preview_live(FILES_PREVIEW, cx) {
+            shown.extend(self.explorer.read(cx).preview.path.clone().map(|path| (FILES_PREVIEW, path)));
+        }
         let mut asked = Vec::new();
         let freed = self.preview.update(cx, |p, _| {
             p.show_videos(&shown, covered, |pane, page| {
@@ -874,10 +992,14 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::{
-        Body, FilePane, MAX_BYTES, MAX_EDIT_BYTES, Mark, PAGES, Preview, PreviewState, classify, decode, draws_as_page, load, preview, relative, size,
+        Body, FilePane, LOADING_AFTER, MAX_BYTES, MAX_EDIT_BYTES, Mark, PAGES, Preview, PreviewState, classify, decode, draws_as_page, load, pdf, preview,
+        relative, size,
     };
+    use crate::chat::files;
     use crate::desktop::MAIN;
     use git::{Kind, Line};
+    use std::path::Path;
+    use std::time::{Duration, Instant, SystemTime};
     use workspace::tree::PaneId;
 
     #[test]
@@ -928,14 +1050,63 @@ mod tests {
     }
 
     #[test]
-    fn a_pdf_here_draws_at_any_size_and_one_on_a_host_is_read_to_be_copied() {
-        if !web::IN_APP {
-            return assert_eq!(classify("a/report.pdf", 1024, false), None);
+    fn a_pdf_here_draws_at_any_size_and_a_hosts_only_up_to_50mb() {
+        let (copies, huge) = (Path::new("/copies"), Some((4 << 30, SystemTime::UNIX_EPOCH)));
+        assert_eq!(pdf("/a/Report.PDF", huge, copies), Preview::Pdf("/a/Report.PDF".into(), huge));
+        assert_eq!(pdf("/a/gone.pdf", None, copies), Preview::Unreadable);
+        assert_eq!(body_of("//devbox/out/report.pdf", Preview::Pdf("/copies/1f/report.pdf".into(), None)), Body::Pdf("/copies/1f/report.pdf".into()));
+        if web::IN_APP {
+            assert_eq!(pdf("//nowhere/a.pdf", Some((MAX_BYTES + 1, SystemTime::UNIX_EPOCH)), copies), Preview::TooLarge(MAX_BYTES + 1));
         }
-        assert_eq!(classify("a/Report.PDF", 4 << 30, false), Some(Preview::Pdf("a/Report.PDF".into())));
-        assert_eq!(classify("//devbox/out/report.pdf", 1024, true), None);
-        assert_eq!(classify("//devbox/out/report.pdf", 4 << 30, true), Some(Preview::TooLarge(4 << 30)));
-        assert_eq!(body_of("//devbox/out/report.pdf", Preview::Pdf("/copies/1f.pdf".into())), Body::Pdf("/copies/1f.pdf".into()));
+    }
+
+    #[test]
+    fn a_pdf_that_cannot_come_over_shows_as_last_copied_and_is_asked_for_again() {
+        if !web::IN_APP {
+            return;
+        }
+        let copies = std::env::temp_dir().join(format!("pocket-away-{}", std::process::id()));
+        let (key, stamp) = ("//nowhere/out/Q3 report.pdf", (3, SystemTime::UNIX_EPOCH));
+        assert_eq!(pdf(key, None, &copies), Preview::Unreadable);
+        let copy = files::copy_pdf_with(key, stamp, &copies, |to| to.write_all(b"pdf")).unwrap();
+        let last = Preview::Pdf(copy, Some(stamp));
+        assert_eq!(pdf(key, None, &copies), last);
+        let newer = Some((4, SystemTime::now()));
+        assert_eq!(pdf(key, newer, &copies), last, "a newer one that doesn't come leaves the last");
+        assert_eq!((last.read_at(newer), Preview::Unreadable.read_at(newer)), (Some(stamp), None), "and is asked for again");
+        std::fs::remove_dir_all(copies).unwrap();
+    }
+
+    #[test]
+    fn a_pdf_that_changed_is_drawn_again_though_its_page_opens_the_same_file() {
+        let mut state = opened("/r/a.pdf");
+        let read = |secs| {
+            let stamp = Some((9, SystemTime::UNIX_EPOCH + Duration::from_secs(secs)));
+            ("/r/a.pdf".to_string(), Some(Preview::Pdf("/r/a.pdf".into(), stamp)), stamp, Vec::new())
+        };
+        assert!(!state.redraws(MAIN, read(1).1.as_ref()), "its page isn't open yet");
+        assert!(state.apply(MAIN, read(1)));
+        assert!(!state.redraws(MAIN, read(1).1.as_ref()) && !state.apply(MAIN, read(1)));
+        assert!(state.redraws(MAIN, read(2).1.as_ref()) && state.apply(MAIN, read(2)));
+    }
+
+    #[test]
+    fn a_hosts_pdf_on_its_way_is_not_asked_for_again_until_it_lands() {
+        if !web::IN_APP {
+            return;
+        }
+        let (key, stamp) = ("//devbox/a.pdf", Some((9, SystemTime::UNIX_EPOCH)));
+        let mut state = opened(key);
+        assert_eq!(main(&mut state).start_load(), Some((key.into(), None)));
+        assert_eq!(main(&mut state).start_load(), None);
+        assert_eq!(state.body(MAIN), Body::Blank);
+        main(&mut state).copying = Instant::now().checked_sub(LOADING_AFTER);
+        assert_eq!(state.body(MAIN), Body::Note("Loading…".into()));
+        state.apply(MAIN, (key.into(), Some(Preview::Pdf("/copies/a.pdf".into(), stamp)), stamp, Vec::new()));
+        assert_eq!(main(&mut state).start_load(), Some((key.into(), stamp)));
+        state.open(MAIN, "/r/a.rs".into(), false);
+        assert_eq!(main(&mut state).start_load(), Some(("/r/a.rs".into(), None)), "another file's load doesn't wait for it");
+        assert_eq!(main(&mut state).start_load(), Some(("/r/a.rs".into(), None)));
     }
 
     #[test]
@@ -947,7 +1118,8 @@ mod tests {
             std::fs::write(&p, bytes).unwrap();
             p.to_string_lossy().into_owned()
         };
-        let preview = |path: &str| preview(path, &dir.join("copies"));
+        let stamp = |path: &str| crate::fs::fs_for(path).stamp(Path::new(path));
+        let preview = |path: &str| preview(path, stamp(path), &dir.join("copies"));
         assert_eq!(preview(&file("a.rs", b"x\n")), Preview::Text("x\n".into()));
         assert_eq!(preview(&file("logo.PNG", b"\x89PNG\0")), Preview::Image(None));
         assert_eq!(preview(&file("big.txt", &vec![b'a'; 600 * 1024])), Preview::Text("a".repeat(600 * 1024).into()));
@@ -956,7 +1128,7 @@ mod tests {
         assert_eq!(preview(&huge), Preview::TooLarge(MAX_BYTES + 1));
         assert_eq!(preview(&file("clip.mp4", b"\0\0\0\x18ftyp")), Preview::Video);
         let pdf = file("report.pdf", b"%PDF-1.7\n\0");
-        assert_eq!(preview(&pdf), if web::IN_APP { Preview::Pdf(pdf.into()) } else { Preview::Binary(10) });
+        assert_eq!(preview(&pdf), if web::IN_APP { Preview::Pdf(pdf.clone().into(), stamp(&pdf)) } else { Preview::Binary(10) });
         assert!(!dir.join("copies").exists(), "a file here is drawn from where it is");
         assert_eq!(preview(&dir.join("missing.rs").to_string_lossy()), Preview::Unreadable);
         std::fs::remove_dir_all(&dir).unwrap();

@@ -324,7 +324,7 @@ impl Desktop {
     }
 
     /// Whether a panel's preview key still shows a file: a closed preview, or one in a hidden panel, isn't read again.
-    fn preview_live(&self, pane: PaneId, cx: &App) -> bool {
+    pub(crate) fn preview_live(&self, pane: PaneId, cx: &App) -> bool {
         match pane {
             CHANGES_PREVIEW => self.changes.read(cx).preview.is_some() && self.panel_shown(Panel::Changes, cx),
             FILES_PREVIEW => self.explorer.read(cx).preview.path.is_some() && self.panel_shown(Panel::Files, cx),
@@ -402,6 +402,11 @@ impl Desktop {
             })
             .collect();
         let files = project::reads(files, due, |(_, f, _, _)| on_host(f)).read;
+        // A host's PDF can take a while to come over, so the rest of the refresh doesn't wait on it.
+        let (pdfs, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|(_, f, _, _)| preview::copies_pdf(f));
+        for (pane, ..) in pdfs {
+            self.load_file(pane, cx);
+        }
         let root = self.cwd(cx);
         let root_on_host = root.as_deref().is_some_and(on_host);
         let read_root = root.clone().filter(|_| due.reads(root_on_host));
@@ -495,7 +500,7 @@ impl Desktop {
                 }
                 for (pane, file) in files {
                     let on = on_host(&file.0);
-                    changed.note(on, d.preview.update(cx, |p, _| p.state.apply(pane, file)));
+                    changed.note(on, d.preview.update(cx, |p, _| p.land(pane, file)));
                 }
                 for (pane, load) in diffs {
                     changed.note(root_on_host, d.diff.apply(pane, load, cx));

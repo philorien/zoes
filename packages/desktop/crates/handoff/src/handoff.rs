@@ -42,7 +42,7 @@ pub trait Host: Send + Sync {
 
 /// The host's pocketd sets `env` and reads at an offset only with `PORTABLE`; an older one ignores both, which would run
 /// git on the worktree's own index and repeat a file's start.
-fn portable(c: &Client) -> io::Result<()> {
+pub fn portable(c: &Client) -> io::Result<()> {
     if c.caps()?.iter().any(|cap| cap == PORTABLE) { Ok(()) } else { Err(io::Error::other(format!("Zoes on {} needs an update", c.id()))) }
 }
 

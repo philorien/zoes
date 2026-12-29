@@ -87,6 +87,14 @@ impl Fs {
         }
     }
 
+    /// The largest file `copy` brings over whole; an older host sends no more than one reply.
+    pub fn copies_up_to(&self) -> u64 {
+        match self {
+            Fs::Remote(c) if handoff::portable(c).is_err() => git::MAX_READ as u64,
+            _ => u64::MAX,
+        }
+    }
+
     pub fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         match self {
             Fs::Local => std::fs::write(path, bytes),

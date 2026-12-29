@@ -179,7 +179,7 @@ impl Desktop {
         let changes_subs = cx.subscribe_in(&changes, window, Self::on_changes_event);
         let explorer = cx.new(|_| Explorer::new());
         let preview = cx.new(|_| Previews::new());
-        let preview_subs = cx.subscribe(&preview, Self::on_preview_event);
+        let preview_subs = cx.subscribe_in(&preview, window, Self::on_preview_event);
         let explorer_subs = cx.subscribe_in(&explorer, window, Self::on_explorer_event);
         let pr = cx.new(|cx| PrSide::new(window, cx));
         let pr_subs = [cx.subscribe_in(&pr, window, Self::on_pr_event), cx.observe(&pr, |_, _, cx| cx.notify())];

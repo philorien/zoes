@@ -117,7 +117,7 @@ fn guards_stop(clicked_send: Option<&(String, i64)>, agent: &str, now: i64) -> b
 }
 
 /// The text `key` types, if it types any: shortcuts and keys like Enter, Tab or Escape don't.
-fn typed_text(key: &Keystroke) -> Option<String> {
+pub(crate) fn typed_text(key: &Keystroke) -> Option<String> {
     let m = &key.modifiers;
     if m.platform || m.control || m.function {
         return None;

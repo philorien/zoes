@@ -153,4 +153,19 @@ class FilesStoreTest {
         assertEquals("Studio didn't answer in time", failed.failure)
         assertEquals(emptyList<String>(), failed.results)
     }
+
+    @Test
+    fun `large images past the budget drop the one opened longest ago`() = timed {
+        val peer = online()
+        val kept = List(6) { "$it.png" }.map { path ->
+            act { files.load("/t", path) }
+            val asked = peer.next("fs.read")
+            peer.send("""{"type":"fs.read","id":${asked["id"]},"tree":"/t","path":"$path","kind":"image","size":1,"mtime":1,"data":"${"A".repeat(IMAGES_KEPT / 5)}"}""")
+            files.preview("/t", path).also { held -> held.first { it.read != null } }
+        }
+        withContext(thread) {
+            assertNotSame(kept[0], files.preview("/t", "0.png"))
+            assertSame(kept[1], files.preview("/t", "1.png"))
+        }
+    }
 }

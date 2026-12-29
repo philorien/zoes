@@ -129,4 +129,11 @@ class NewSessionDraftTest {
         assertEquals(Place.InLocal("local-1f"), local.resumed(failed.copy(madeLocal = true)).place)
         assertEquals(Place.Tree("/a/w"), worktree.resumed(failed.copy(madeTree = "/a/w")).place)
     }
+
+    @Test
+    fun `a prompt over what the machine takes is known before anything is made`() {
+        fun plan(prompt: String) = worktree.plan(prompt, emptySet(), "l", "Local", neverAsks = false)
+        assertEquals(false, plan("a".repeat(64 * 1024)).tooLong)
+        assertEquals(true, plan("é".repeat(32 * 1024) + "a").tooLong)
+    }
 }

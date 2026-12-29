@@ -71,7 +71,7 @@ fun AttachmentStrip(images: List<Attachment>, locked: Boolean, onDetach: (String
 private fun Tile(image: Attachment) {
     val colors = Zoes.colors
     val shape = RoundedCornerShape(Radius.card)
-    val picture by produceState<ImageBitmap?>(null, image.id) { value = withContext(Dispatchers.Default) { thumbnail(image.data) } }
+    val picture by produceState<ImageBitmap?>(null, image.data) { value = withContext(Dispatchers.Default) { thumbnail(image.data) } }
     Box(Modifier.size(TILE.dp).clip(shape).background(colors.fill).border(1.dp, if (image.failure != null) colors.failed else colors.line, shape), Alignment.Center) {
         picture?.let { Image(it, contentDescription = image.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             ?: ZIcon(R.drawable.ic_image, tint = colors.text3, label = image.name)

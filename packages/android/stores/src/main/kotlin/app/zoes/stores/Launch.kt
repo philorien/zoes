@@ -10,10 +10,12 @@ import app.zoes.wire.ServerError
 /** A session on its way: what was asked for, and how far the machine got. */
 data class Launch(
     val plan: LaunchPlan,
-    /** The id its requests go out with; a new one after the machine answered the last with an error. */
+    /** The id its requests go out with; a new one only after the machine answered the last with an error. */
     val requestId: String,
     val steps: List<Step> = emptyList(),
     val error: ServerError? = null,
+    /** No answer came in time, so the machine may still be at it: asked under the same id, it joins that instead of starting another. */
+    val unanswered: Boolean = false,
     /** The link dropped mid-launch; it goes on once the machine is back. */
     val waiting: Boolean = false,
     /** The Local and worktree made before a later step failed, so trying again starts there. */
@@ -24,6 +26,8 @@ data class Launch(
     val agentId: String? = null,
     /** The choices it was made from, to go back to. */
     val draft: NewSessionDraft? = null,
+    /** What was typed for its chat while it started, kept once its screen is left. */
+    val followUp: String = "",
 ) {
     val title: String get() = splitImages(plan.spec.prompt.orEmpty()).first.lineSequence().first().trim().ifEmpty { "New session" }
 
@@ -44,7 +48,8 @@ data class Launch(
         return copy(steps = if (steps.lastOrNull()?.name == step.name) steps.dropLast(1) + step else steps + step)
     }
 
-    fun again(requestId: String): Launch = copy(requestId = requestId, steps = emptyList(), error = null, waiting = false, agentOnly = madeTree != null)
+    fun again(newId: String): Launch =
+        copy(requestId = if (unanswered) requestId else newId, steps = emptyList(), error = null, unanswered = false, waiting = false, agentOnly = madeTree != null)
 
     /** The branch or worktree it starts in, for the bar over it. */
     fun placeIn(project: Project?): String {

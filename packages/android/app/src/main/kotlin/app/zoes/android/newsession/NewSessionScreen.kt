@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -115,7 +116,7 @@ fun NewSessionScreen(first: HostModel, hosts: List<HostModel>, route: Route.NewS
     val haptics = rememberHaptics()
     val focus = LocalFocusManager.current
     val prompt = rememberTextFieldState(route.prompt.orEmpty())
-    val followUp = rememberTextFieldState()
+    val followUp = rememberTextFieldState(route.launch?.let(launches::get)?.followUp.orEmpty())
     var typing by remember { mutableStateOf(false) }
     var started by rememberSaveable { mutableStateOf(route.launch) }
     var rise by remember { mutableStateOf(0.dp) }
@@ -135,6 +136,7 @@ fun NewSessionScreen(first: HostModel, hosts: List<HostModel>, route: Route.NewS
         if (fresh) hosts.forEach { it.picked.clear() }
         fresh = false
     }
+    DisposableEffect(Unit) { onDispose { started?.let { host.launches.leave(it, followUp.text.toString()) } } }
     BackHandler(enabled = drafted) { discarding = true }
     LaunchedEffect(launch?.error != null) { if (launch?.error != null) haptics.warning() }
     LaunchedEffect(launch?.agentId) {
@@ -147,7 +149,7 @@ fun NewSessionScreen(first: HostModel, hosts: List<HostModel>, route: Route.NewS
             }.first { it }
         }
         host.picked.clear()
-        if (followUp.text.isNotEmpty()) host.composer(agentId).draft = followUp.text.toString()
+        host.composer(agentId).draft = followUp.text.toString()
         route.chat?.let { first.composer(it).startedNew(launch.plan.spec.prompt) }
         host.chat(agentId).opensOnPrompt = true
         host.chat(agentId).opensTyping = typing
@@ -159,9 +161,12 @@ fun NewSessionScreen(first: HostModel, hosts: List<HostModel>, route: Route.NewS
     fun start() {
         val now = System.currentTimeMillis()
         val localName = NewSession.localName(state.locals.filter { it.project == setup.draft.project }.map { it.name })
+        val plan = setup.draft.plan(prompt.text.toString(), setup.taken, NewSession.localId(now), localName, setup.neverAsks, images.paths)
+        refused = if (plan.tooLong) "That prompt is too long to send" else null
+        if (plan.tooLong) return
         focus.clearFocus()
         rise = composerTop
-        started = host.launches.start(setup.draft.plan(prompt.text.toString(), setup.taken, NewSession.localId(now), localName, setup.neverAsks, images.paths), setup.draft)
+        started = host.launches.start(plan, setup.draft)
     }
 
     val backdrop = rememberBackdrop()
@@ -195,7 +200,7 @@ fun NewSessionScreen(first: HostModel, hosts: List<HostModel>, route: Route.NewS
                     } else {
                         SetupForm(setup, host, hosts, prompted = prompt.text.isNotBlank(), onPickHost = {
                             if (it.id == host.id) return@SetupForm
-                            host.picked.move(it.picked)
+                            refused = host.picked.move(it.picked)
                             setup.draft = setup.draft.picking("")
                             hostId = it.id
                         })
@@ -285,7 +290,10 @@ private fun Composer(
     var confirmingFull by remember { mutableStateOf(false) }
     var confirmingStart by remember { mutableStateOf(false) }
     val hint = if (starting) app.zoes.chat.Composer.PLACEHOLDER else "Message $agent"
-    val pickers = rememberAttachPickers { name, data -> onRefused(picked.attach(name, data)) }
+    val pickers = rememberAttachPickers { name, read ->
+        onRefused(null)
+        picked.attach(name, onRefused, read)
+    }
     ComposerBox(
         text, hint, label = hint, modifier = modifier,
         plus = {

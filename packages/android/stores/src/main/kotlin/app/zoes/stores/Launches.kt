@@ -23,7 +23,13 @@ import kotlinx.coroutines.launch
 private val CREATE_TIMEOUT = 10.minutes
 
 /** The sessions on their way on one machine, by the id each was started under. Used from `scope`'s thread only. */
-class Launches(private val connection: DaemonConnection, private val scope: CoroutineScope, private val projects: () -> List<Project>) {
+class Launches(
+    private val connection: DaemonConnection,
+    private val scope: CoroutineScope,
+    private val projects: () -> List<Project>,
+    /** Takes what was typed for a session's chat before it had one. */
+    private val onFollowUp: (agentId: String, text: String) -> Unit,
+) {
     private val _all = MutableStateFlow<Map<String, Launch>>(emptyMap())
     val all: StateFlow<Map<String, Launch>> = _all.asStateFlow()
 
@@ -43,6 +49,17 @@ class Launches(private val connection: DaemonConnection, private val scope: Coro
     fun retry(key: String) {
         set(key) { again(newId()) }
         run(key)
+    }
+
+    /** The launch's screen was left with `text` typed for its chat. */
+    fun leave(key: String, text: String) {
+        set(key) { copy(followUp = text) }
+        handOver(key)
+    }
+
+    private fun handOver(key: String) {
+        val launch = all.value[key] ?: return
+        if (launch.agentId != null && launch.followUp.isNotEmpty()) onFollowUp(launch.agentId, launch.followUp)
     }
 
     fun forget(key: String) = _all.update { it - key }
@@ -69,10 +86,11 @@ class Launches(private val connection: DaemonConnection, private val scope: Coro
                 }
                 val created = connection.request(ClientMessage.Create(launch.requestId, spec), CREATE_TIMEOUT) as AgentCreated
                 set(key) { copy(agentId = created.agentId) }
+                handOver(key)
             } catch (e: DaemonError.Server) {
                 set(key) { copy(error = e.error) }
             } catch (e: DaemonError.TimedOut) {
-                set(key) { copy(error = ServerError(e.message.orEmpty())) }
+                set(key) { copy(error = ServerError(e.message.orEmpty()), unanswered = true) }
             } catch (_: DaemonError) {
                 set(key) { copy(waiting = true) }
             }

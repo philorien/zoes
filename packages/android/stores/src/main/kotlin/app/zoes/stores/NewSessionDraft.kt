@@ -14,7 +14,13 @@ import app.zoes.wire.ProviderInfo
 import kotlinx.serialization.Serializable
 
 /** What starting a session takes, in order: a Local to make, a worktree to make, then the agent in it. */
-data class LaunchPlan(val spec: LaunchSpec, val local: ClientMessage.CreateLocal? = null, val worktree: ClientMessage.CreateWorktree? = null)
+data class LaunchPlan(val spec: LaunchSpec, val local: ClientMessage.CreateLocal? = null, val worktree: ClientMessage.CreateWorktree? = null) {
+    /** The machine would refuse the prompt, but only after making the worktree. */
+    val tooLong: Boolean get() = spec.prompt.orEmpty().encodeToByteArray().size > MAX_PROMPT
+}
+
+/** The most bytes of prompt pocketd takes. */
+private const val MAX_PROMPT = 64 * 1024
 
 /** The new session screen's choices. */
 @Serializable

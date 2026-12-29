@@ -78,4 +78,13 @@ class LaunchTest {
         assertEquals("otter", launch().placeIn(project))
         assertEquals("Ferry · Local", launch(Checkout(local = "l1")).placeIn(project))
     }
+
+    @Test
+    fun `a launch the machine never answered is tried again under the same id, a refused one under a new id`() {
+        val refused = launch().copy(error = ServerError("No claude here"))
+        assertEquals("r2", refused.again("r2").requestId)
+        val again = refused.copy(unanswered = true).again("r2")
+        assertEquals("r", again.requestId)
+        assertEquals("r3", again.copy(error = ServerError("No claude here")).again("r3").requestId)
+    }
 }

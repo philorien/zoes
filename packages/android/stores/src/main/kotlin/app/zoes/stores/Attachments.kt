@@ -26,6 +26,20 @@ class Attachments(private val connection: DaemonConnection, private val scope: C
         return refused
     }
 
+    /** Shows the image at once, so a send waits for it, and uploads what `read` gives. `onRefused` says why it wasn't taken. */
+    fun attach(name: String, onRefused: (String) -> Unit, read: suspend () -> ByteArray?) {
+        val reading = Attachment(UUID.randomUUID().toString(), name, ByteArray(0))
+        put(reading)
+        scope.launch {
+            val data = read()
+            if (list.value.none { it.id == reading.id }) return@launch
+            val refused = refusal(name, data?.size ?: 0)
+            if (data != null && refused == null) return@launch upload(Attachment(reading.id, name, data))
+            detach(reading.id)
+            onRefused(refused.orEmpty())
+        }
+    }
+
     /** Puts back images already on the machine, of a prompt taken back. */
     fun attachLanded(paths: List<String>) = _list.update { list ->
         list + (paths - list.paths.toSet()).map { Attachment(UUID.randomUUID().toString(), it.substringAfterLast('/'), ByteArray(0), it) }
@@ -42,11 +56,13 @@ class Attachments(private val connection: DaemonConnection, private val scope: C
         _list.value = emptyList()
     }
 
-    /** Hands its images to another machine, where none has landed yet. */
-    fun move(to: Attachments) {
-        if (to === this) return
-        list.value.forEach { to.attach(it.name, it.data) }
+    /** Hands its images to another machine, where none has landed yet. Says so when some can't go: this phone doesn't have their bytes. */
+    fun move(to: Attachments): String? {
+        if (to === this) return null
+        val (here, there) = list.value.partition { it.data.isNotEmpty() }
+        here.forEach { to.attach(it.name, it.data) }
         clear()
+        return "Attach the images again: they're on the other machine only".takeIf { there.isNotEmpty() }
     }
 
     private fun upload(image: Attachment) {

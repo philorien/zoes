@@ -20,6 +20,9 @@ import kotlinx.coroutines.launch
 /** How many previews stay cached; images can be 20 MB each. */
 internal const val PREVIEWS_KEPT = 8
 
+/** How much of images they may hold together, as sent in base64: a phone's heap is a few hundred MB. */
+internal const val IMAGES_KEPT = 64_000_000
+
 sealed interface PreviewPhase {
     data object Loading : PreviewPhase
 
@@ -111,9 +114,21 @@ class FilesStore(private val connection: DaemonConnection, private val scope: Co
             try {
                 val read = connection.request(ClientMessage.ReadFile(tree, path)) as FsRead
                 if (folder(tree, path, read)) held.value = FilePreview(PreviewPhase.Folder) else held.update { it.loaded(read) }
+                trim()
             } catch (e: DaemonError) {
                 held.update { it.failed(describe(e)) }
             }
+        }
+    }
+
+    /** Drops the least recently opened images past [IMAGES_KEPT], never the last one opened. */
+    private fun trim() {
+        val images = previews.entries.mapNotNull { (key, it) -> it.value.read?.data?.let { data -> key to data.length } }
+        var held = images.sumOf { it.second }
+        for ((key, size) in images.dropLast(1)) {
+            if (held <= IMAGES_KEPT) return
+            previews.remove(key)
+            held -= size
         }
     }
 

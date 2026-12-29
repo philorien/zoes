@@ -37,7 +37,7 @@ class HostModel(val credentials: Credentials, private val scope: CoroutineScope,
     private val watched = mutableListOf<String>()
 
     /** The sessions on their way. */
-    val launches = Launches(connection, scope) { state.value.projects }
+    val launches = Launches(connection, scope, projects = { state.value.projects }, onFollowUp = { agentId, text -> composer(agentId).draft = text })
 
     val git = GitStore(connection, scope)
 

@@ -99,4 +99,15 @@ class LaunchesTest {
         assertEquals(asked.text("requestId"), daemon.acceptHello().next("agent.create").text("requestId"))
         assertEquals(false, launched(key) { !it.waiting }.waiting)
     }
+
+    @Test
+    fun `what was typed for a session's chat before it was up is that chat's draft, though its screen was left`() = timed {
+        val peer = connected()
+        val key = start(draft)
+        val asked = peer.next("agent.create")
+        withContext(thread) { host.launches.leave(key, "and the docs") }
+        peer.answer(asked, "agent.created", """"requestId":"${asked.text("requestId")}","agentId":"a9","terminalId":"t9"""")
+        launched(key) { it.agentId != null }
+        assertEquals("and the docs", withContext(thread) { host.composer("a9").draft })
+    }
 }

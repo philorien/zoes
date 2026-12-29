@@ -11,12 +11,17 @@ import (
 
 type engine interface {
 	Check(context.Context) error
-	Start(context.Context) error
 	Heard() string
 	Stop(context.Context) (string, error)
 	Cancel(context.Context) error
 	Close()
 	busy() bool
+}
+
+// To is the session a dictation is for.
+type To struct {
+	// Agent is its provider. Account is the one it runs on, empty for a session yet to start, which gets one from its Project.
+	Agent, Account, Project string
 }
 
 // Dictation dictates through Claude Code or Codex, whichever can be used on this machine.
@@ -29,11 +34,15 @@ type Dictation struct {
 
 type source struct {
 	engine
+	start  func(context.Context, To) error
 	usable atomic.Bool
 }
 
 func NewDictation(claude *Voice, codex *Codex) *Dictation {
-	return &Dictation{claude: source{engine: claude}, codex: source{engine: codex}}
+	return &Dictation{
+		claude: source{engine: claude, start: func(ctx context.Context, _ To) error { return claude.Start(ctx) }},
+		codex:  source{engine: codex, start: codex.Start},
+	}
 }
 
 func (s *source) check(ctx context.Context) error {
@@ -55,8 +64,8 @@ func (d *Dictation) Check(ctx context.Context) error {
 	return errors.Join(claudeErr, codexErr)
 }
 
-// Start dictates through agent's own voice when the last Check found it usable and it starts, else through the other's.
-func (d *Dictation) Start(ctx context.Context, agent string) error {
+// Start dictates through the agent's own voice when the last Check found it usable and it starts, else through the other's.
+func (d *Dictation) Start(ctx context.Context, to To) error {
 	if !d.starting.TryLock() {
 		return errBusy
 	}
@@ -68,8 +77,10 @@ func (d *Dictation) Start(ctx context.Context, agent string) error {
 	defer cancel()
 	d.abort.Store(&cancel)
 	first, second := &d.claude, &d.codex
-	if agent == providers.Codex.ID {
+	if to.Agent == providers.Codex.ID {
 		first, second = second, first
+	} else {
+		to.Account = ""
 	}
 	if !first.usable.Load() && !second.usable.Load() {
 		err := d.Check(ctx)
@@ -81,12 +92,12 @@ func (d *Dictation) Start(ctx context.Context, agent string) error {
 		}
 	}
 	if first.usable.Load() {
-		err := first.Start(ctx)
+		err := first.start(ctx, to)
 		if err == nil || errors.Is(err, errCancelled) || !second.usable.Load() {
 			return err
 		}
 	}
-	return second.Start(ctx)
+	return second.start(ctx, to)
 }
 
 func (d *Dictation) Heard() string {

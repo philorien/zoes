@@ -1,6 +1,10 @@
 package ops
 
-import "context"
+import (
+	"context"
+
+	"pocketd/internal/voice"
+)
 
 func (s *Server) voiceOp(ctx context.Context, m Msg) Msg {
 	var text string
@@ -9,7 +13,7 @@ func (s *Server) voiceOp(ctx context.Context, m Msg) Msg {
 	case "voice.check":
 		err = s.Voice.Check(ctx)
 	case "voice.start":
-		err = s.Voice.Start(ctx, m.Agent)
+		err = s.Voice.Start(ctx, voice.To{Agent: m.Agent, Account: m.Key, Project: m.Cwd})
 	case "voice.heard":
 		text = s.Voice.Heard()
 	case "voice.stop":

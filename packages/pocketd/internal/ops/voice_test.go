@@ -9,7 +9,7 @@ import (
 
 func notInstalled(t *testing.T) *Server {
 	claude := voice.New(voice.Config{Dir: t.TempDir(), Find: func() (string, []string, error) { return "", nil, voice.ErrNotInstalled }})
-	codex := voice.NewCodex(voice.CodexConfig{Find: func() (string, []string, error) { return "", nil, voice.ErrCodexNotInstalled }})
+	codex := voice.NewCodex(voice.CodexConfig{Find: func(voice.To) (string, []string, error) { return "", nil, voice.ErrCodexNotInstalled }})
 	return &Server{Terminals: terminal.NewManager(), Voice: voice.NewDictation(claude, codex)}
 }
 

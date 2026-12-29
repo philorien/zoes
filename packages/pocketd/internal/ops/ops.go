@@ -64,7 +64,7 @@ type Msg struct {
 	Login bool     `json:"login,omitempty"`
 	Argv  []string `json:"argv,omitempty"`
 	// Agent is the provider Argv runs, Cmd being a shell, so it starts on its Project's account; for voice.start, the one
-	// dictated to.
+	// dictated to, with its account in Key and its Project in Cwd.
 	Agent  string `json:"agent,omitempty"`
 	SignIn bool   `json:"-"`
 	// The rest are exec's and fs.*'s.

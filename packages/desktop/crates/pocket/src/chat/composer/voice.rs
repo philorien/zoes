@@ -24,6 +24,26 @@ pub(crate) enum Target {
     Prompt(Entity<TextareaState>),
 }
 
+/// The session a dictation is for, so pocketd uses its agent's own voice, on its account, when it can.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Recipient {
+    pub agent: String,
+    /// Empty for a new session, or one whose account is another machine's.
+    pub account: String,
+    pub project: String,
+}
+
+impl Recipient {
+    pub(crate) fn chat(agent: &agents::Summary) -> Self {
+        let account = match (hosts::session::untag(&agent.id).0, agent.account.as_str()) {
+            (Some(_), _) => "",
+            (None, "") => crate::accounts::BUILT_IN,
+            (None, id) => id,
+        };
+        Self { agent: agent.provider.clone(), account: account.to_string(), project: String::new() }
+    }
+}
+
 enum Phase<T> {
     Unavailable,
     Idle,
@@ -355,11 +375,11 @@ fn pill(id: ElementId, pill: Pill, still: bool, press: impl Fn(&ClickEvent, &mut
 }
 
 /// `voice` is `host`'s own, passed in because the chat box draws this while `host` is being updated.
-pub(crate) fn control(host: &Entity<ComposerState>, voice: &Voice<Target>, target: Target, agent: &str, id: ElementId, still: bool) -> Option<AnyElement> {
-    let (begin, end, of, agent) = (host.clone(), host.clone(), target.clone(), agent.to_string());
+pub(crate) fn control(host: &Entity<ComposerState>, voice: &Voice<Target>, target: Target, to: Recipient, id: ElementId, still: bool) -> Option<AnyElement> {
+    let (begin, end, of) = (host.clone(), host.clone(), target.clone());
     match voice.show(&target) {
         Show::Hidden => None,
-        Show::Mic => Some(mic(id, move |_, window, cx| begin.update(cx, |this, cx| this.dictate(target.clone(), &agent, window, cx))).into_any_element()),
+        Show::Mic => Some(mic(id, move |_, window, cx| begin.update(cx, |this, cx| this.dictate(target.clone(), &to, window, cx))).into_any_element()),
         Show::Pill(shown) => {
             Some(pill(id, shown, still, move |_, window, cx| _ = end.update(cx, |this, cx| this.stop_dictation(&of, window, cx))).into_any_element())
         }
@@ -390,12 +410,12 @@ impl ComposerState {
         .detach();
     }
 
-    fn dictate(&mut self, target: Target, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn dictate(&mut self, target: Target, to: &Recipient, window: &mut Window, cx: &mut Context<Self>) {
         if !self.voice.begin(target) {
             return;
         }
         cx.notify();
-        let reply = ask(json!({ "op": "voice.start", "agent": agent }), START_WITHIN, cx);
+        let reply = ask(json!({ "op": "voice.start", "agent": to.agent, "key": to.account, "cwd": to.project }), START_WITHIN, cx);
         cx.spawn_in(window, async move |this, cx| {
             let reply = reply.await.map(|_| ());
             _ = this.update_in(cx, |this, window, cx| {
@@ -556,7 +576,7 @@ pub(super) fn watch(window: &mut Window, cx: &mut Context<Desktop>) -> Subscript
 
 #[cfg(test)]
 mod tests {
-    use super::{BARS, Clock, Done, Order, Pill, Show, Shown, Started, Voice, bar_scale, clock_label, outside, spaced, written};
+    use super::{BARS, Clock, Done, Order, Pill, Recipient, Show, Shown, Started, Voice, bar_scale, clock_label, outside, spaced, written};
     use std::time::{Duration, Instant};
 
     fn ready() -> Voice<&'static str> {
@@ -570,6 +590,16 @@ mod tests {
         assert!(voice.begin("a"));
         assert_eq!(voice.started(Ok(()), now), Started::Listening);
         voice
+    }
+
+    #[test]
+    fn a_chat_is_dictated_to_on_the_account_it_runs_on() {
+        let on = |id: &str, account: &str| {
+            Recipient::chat(&agents::Summary { id: id.into(), provider: "codex".into(), account: account.into(), ..Default::default() }).account
+        };
+        assert_eq!(on("a1", "work"), "work");
+        assert_eq!(on("a1", ""), "builtin");
+        assert_eq!(on(&hosts::session::tag("devbox", "a1"), "work"), "");
     }
 
     #[test]

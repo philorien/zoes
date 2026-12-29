@@ -85,6 +85,17 @@ func (l *Launcher) ConfigDir(provider, account, project string) (string, error) 
 	return l.d.Accounts.Dir(provider, id), nil
 }
 
+// SessionAccount is the account a session of provider runs on: account, or for a new one the one project gives it. An
+// account of another machine isn't known here, so its session counts as new.
+func (l *Launcher) SessionAccount(provider, account, project string) string {
+	if account != "" {
+		if id, err := l.d.Accounts.Resolve(provider, account); err == nil {
+			return id
+		}
+	}
+	return l.pick(provider, "", l.reg.Load().Repos[project].Accounts[provider])
+}
+
 // signIn opens a Terminal running provider's login for account id, or for a
 // new account when id is "". The account is kept once the Terminal ends.
 func (l *Launcher) signIn(provider, id string) ops.Msg {

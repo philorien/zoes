@@ -124,7 +124,7 @@ func newCodex(t *testing.T, mic, auth string) (*Codex, *chatGPT) {
 	}
 	t.Setenv("ZOES_FAKE_MIC", mic)
 	g := newChatGPT(t)
-	c := NewCodex(CodexConfig{Recorder: []string{exe, "record-mic"}, Find: func() (string, []string, error) {
+	c := NewCodex(CodexConfig{Recorder: []string{exe, "record-mic"}, Find: func(To) (string, []string, error) {
 		return exe, append(os.Environ(), "ZOES_FAKE_CODEX="+auth), nil
 	}})
 	c.url = g.URL
@@ -137,7 +137,7 @@ var signedIn = `"result":{"authMethod":"chatgpt","authToken":"` + token + `","re
 
 func codexStart(t *testing.T, c *Codex) {
 	t.Helper()
-	if err := c.Start(t.Context()); err != nil {
+	if err := c.Start(t.Context(), To{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -215,7 +215,7 @@ func TestAMicrophoneThatGivesNoSoundIsAnError(t *testing.T) {
 
 func TestStartSaysWhyTheRecorderCouldNotRecord(t *testing.T) {
 	c, _ := newCodex(t, "none", signedIn)
-	if err := c.Start(t.Context()); err == nil || err.Error() != "Couldn't record from the microphone: no device" {
+	if err := c.Start(t.Context(), To{}); err == nil || err.Error() != "Couldn't record from the microphone: no device" {
 		t.Fatal(err)
 	}
 	if c.busy() {
@@ -232,7 +232,7 @@ func TestCodexVoiceNeedsAChatGPTSignIn(t *testing.T) {
 		if err := c.Check(t.Context()); !errors.Is(err, errCodexSignIn) {
 			t.Fatalf("%s: check says %v", name, err)
 		}
-		if err := c.Start(t.Context()); !errors.Is(err, errCodexSignIn) || c.busy() || len(g.sent()) > 0 {
+		if err := c.Start(t.Context(), To{}); !errors.Is(err, errCodexSignIn) || c.busy() || len(g.sent()) > 0 {
 			t.Fatalf("%s: start says %v", name, err)
 		}
 	}
@@ -265,6 +265,40 @@ func TestAStopChatGPTFailsKeepsTheWordsAlreadyHeard(t *testing.T) {
 	heard := c.Heard()
 	if text, err := c.Stop(t.Context()); err != nil || text != heard {
 		t.Fatalf("%q %v after %q", text, err, heard)
+	}
+}
+
+func TestAStopChatGPTFailsKeepsWhatWasSettled(t *testing.T) {
+	c, g := newCodex(t, "speech", signedIn)
+	codexStart(t, c)
+	take := c.current()
+	take.mu.Lock()
+	take.settled, take.shown = "a long piece", ""
+	take.mu.Unlock()
+	g.status = http.StatusBadGateway
+	if text, err := c.Stop(t.Context()); err != nil || text != "a long piece" {
+		t.Fatalf("%q %v", text, err)
+	}
+}
+
+func TestCodexSignsInAsTheSessionItIsFor(t *testing.T) {
+	codex, _ := newCodex(t, "speech", signedIn)
+	find := codex.cfg.Find
+	var asked []To
+	codex.cfg.Find = func(to To) (string, []string, error) {
+		asked = append(asked, to)
+		return find(to)
+	}
+	d := NewDictation(newVoice(t, "ZOES_FAKE_AUTH="+`{"loggedIn":false}`), codex)
+	d.Check(t.Context())
+	for _, to := range []To{{"codex", "work", "/src/app"}, {"claude", "work", "/src/app"}} {
+		if err := d.Start(t.Context(), to); err != nil {
+			t.Fatal(err)
+		}
+		d.Cancel(t.Context())
+	}
+	if want := []To{{}, {"codex", "work", "/src/app"}, {"claude", "", "/src/app"}}; !slices.Equal(asked, want) {
+		t.Fatalf("%v", asked)
 	}
 }
 
@@ -329,7 +363,7 @@ func TestACodexStartWhoseCallerLeftEndsTheRecording(t *testing.T) {
 	c, _ := newCodex(t, "speech", signedIn)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := c.Start(ctx); !errors.Is(err, errCancelled) || c.busy() {
+	if err := c.Start(ctx, To{}); !errors.Is(err, errCancelled) || c.busy() {
 		t.Fatal(err)
 	}
 }
@@ -352,7 +386,7 @@ func TestDictationUsesTheChatsOwnAgentAndFallsBackToTheOther(t *testing.T) {
 		if err := d.Check(t.Context()); err != nil {
 			t.Fatalf("%+v: %v", c, err)
 		}
-		if err := d.Start(t.Context(), c.agent); err != nil {
+		if err := d.Start(t.Context(), To{Agent: c.agent}); err != nil {
 			t.Fatalf("%+v: %v", c, err)
 		}
 		by := "claude"
@@ -362,7 +396,7 @@ func TestDictationUsesTheChatsOwnAgentAndFallsBackToTheOther(t *testing.T) {
 		if by != c.by {
 			t.Fatalf("%+v: %s listens", c, by)
 		}
-		if err := d.Start(t.Context(), "claude"); !errors.Is(err, errBusy) {
+		if err := d.Start(t.Context(), To{Agent: "claude"}); !errors.Is(err, errBusy) {
 			t.Fatalf("%+v: a second start says %v", c, err)
 		}
 		eventually(t, "words", func() bool { return d.Heard() != "" })
@@ -381,7 +415,7 @@ func TestDictationFallsBackWhenTheChatsOwnAgentNoLongerStarts(t *testing.T) {
 	if err := d.Check(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Start(t.Context(), "codex"); err != nil || !d.claude.busy() {
+	if err := d.Start(t.Context(), To{Agent: "codex"}); err != nil || !d.claude.busy() {
 		t.Fatal(err)
 	}
 }
@@ -396,7 +430,7 @@ func TestACheckWhoseCallerLeftDoesNotHideAnAgent(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	d.Check(ctx)
-	if err := d.Start(t.Context(), "codex"); err != nil || !codex.busy() {
+	if err := d.Start(t.Context(), To{Agent: "codex"}); err != nil || !codex.busy() {
 		t.Fatalf("codex doesn't listen: %v", err)
 	}
 }
@@ -405,15 +439,15 @@ func TestCancelWhileStartStillChecksEndsTheStart(t *testing.T) {
 	codex, _ := newCodex(t, "speech", signedIn)
 	finding, found := make(chan struct{}), make(chan struct{})
 	find := codex.cfg.Find
-	codex.cfg.Find = func() (string, []string, error) {
+	codex.cfg.Find = func(to To) (string, []string, error) {
 		codex.cfg.Find = find
 		close(finding)
 		<-found
-		return find()
+		return find(to)
 	}
 	d := NewDictation(newVoice(t, "ZOES_FAKE_AUTH="+`{"loggedIn":false}`), codex)
 	started := make(chan error, 1)
-	go func() { started <- d.Start(t.Context(), "codex") }()
+	go func() { started <- d.Start(t.Context(), To{Agent: "codex"}) }()
 	<-finding
 	d.Cancel(t.Context())
 	close(found)

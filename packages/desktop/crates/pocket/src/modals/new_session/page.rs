@@ -207,11 +207,16 @@ impl Render for NewForm {
         let textarea = Textarea::new(&self.prompt);
         let trailing = link.map(IntoElement::into_any_element).into_iter().collect();
         let cards = self.ticket_cards(cx);
+        let pick = &side.chips.launch.pick;
         let voice = voice::control(
             &side.composer,
             &side.composer.read(cx).voice,
             voice::Target::Prompt(self.prompt.clone()),
-            &side.chips.launch.pick.provider,
+            voice::Recipient {
+                agent: pick.provider.clone(),
+                account: if crate::accounts::host_of(f.repo.as_deref()).is_none() { pick.account.clone() } else { String::new() },
+                project: f.repo.clone().unwrap_or_default(),
+            },
             "form-mic".into(),
             cx.reduce_motion(),
         );

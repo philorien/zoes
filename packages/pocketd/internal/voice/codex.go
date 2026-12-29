@@ -38,8 +38,8 @@ var (
 
 // CodexConfig is what Codex needs from its host.
 type CodexConfig struct {
-	// Find is the codex to run and the env that signs it in, as a session gets them; ErrCodexNotInstalled when there is none.
-	Find func() (exe string, env []string, err error)
+	// Find is the codex to run and the env that signs it in as to's session is; ErrCodexNotInstalled when there is none.
+	Find func(to To) (exe string, env []string, err error)
 	// Recorder is a command that writes the microphone to stdout as mic.Record does, until its stdin closes.
 	Recorder []string
 }
@@ -138,7 +138,7 @@ func (c *Codex) Check(ctx context.Context) error {
 	if !c.checkedAt.IsZero() && time.Since(c.checkedAt) < checkKeep {
 		return c.checked
 	}
-	_, err := c.signIn(ctx)
+	_, err := c.signIn(ctx, To{})
 	if ctx.Err() == nil {
 		c.checked, c.checkedAt = err, time.Now()
 	}
@@ -146,7 +146,7 @@ func (c *Codex) Check(ctx context.Context) error {
 }
 
 // Start records the microphone, and returns once it hears it.
-func (c *Codex) Start(ctx context.Context) error {
+func (c *Codex) Start(ctx context.Context, to To) error {
 	c.mu.Lock()
 	if c.take != nil {
 		c.mu.Unlock()
@@ -159,7 +159,7 @@ func (c *Codex) Start(ctx context.Context) error {
 
 	// Until it listens, the take ends with its caller.
 	attached := context.AfterFunc(ctx, t.cancel)
-	err := c.start(t)
+	err := c.start(t, to)
 	if !attached() || t.ctx.Err() != nil {
 		err = errCancelled
 	}
@@ -179,9 +179,9 @@ func (c *Codex) Start(ctx context.Context) error {
 	return nil
 }
 
-func (c *Codex) start(t *take) error {
+func (c *Codex) start(t *take, to To) error {
 	var err error
-	if t.token, err = c.signIn(t.ctx); err != nil {
+	if t.token, err = c.signIn(t.ctx, to); err != nil {
 		return err
 	}
 	if err := c.record(t); err != nil {
@@ -328,7 +328,7 @@ func (c *Codex) Heard() string {
 }
 
 // Stop ends the recording and returns what was said, trimmed; empty when nothing was. When the last words can't be
-// transcribed it returns those Heard showed, so a dropped connection doesn't lose a long dictation.
+// transcribed it returns those before them, so a dropped connection doesn't lose a long dictation.
 func (c *Codex) Stop(ctx context.Context) (string, error) {
 	t := c.current()
 	if t == nil {
@@ -353,7 +353,10 @@ func (c *Codex) Stop(ctx context.Context) (string, error) {
 	}
 	t.mu.Lock()
 	clip, silent, text := t.pcm[t.from:], !slices.ContainsFunc(t.pcm, func(b byte) bool { return b != 0 }), t.settled
-	shown := t.shown
+	heard := t.shown
+	if len(heard) < len(text) {
+		heard = text
+	}
 	t.mu.Unlock()
 	if silent {
 		return "", errSilent
@@ -363,8 +366,8 @@ func (c *Codex) Stop(ctx context.Context) (string, error) {
 		switch {
 		case t.ctx.Err() != nil:
 			return "", errCancelled
-		case err != nil && shown != "":
-			return shown, nil
+		case err != nil && heard != "":
+			return heard, nil
 		case err != nil:
 			return "", err
 		}
@@ -447,8 +450,8 @@ func wavHeader(size int) []byte {
 
 // signIn is the ChatGPT token codex signs in with. It asks codex, which keeps it in a file or the keychain and
 // renews it when it is due.
-func (c *Codex) signIn(ctx context.Context) (string, error) {
-	exe, env, err := c.cfg.Find()
+func (c *Codex) signIn(ctx context.Context, to To) (string, error) {
+	exe, env, err := c.cfg.Find(to)
 	if err != nil {
 		return "", err
 	}

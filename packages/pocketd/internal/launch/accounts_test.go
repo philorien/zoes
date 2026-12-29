@@ -1,11 +1,14 @@
 package launch
 
 import (
+	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
 
 	"pocketd/internal/accounts"
+	"pocketd/internal/config/configtest"
+	"pocketd/internal/daemon"
 )
 
 // Without this, the skills scan would read ~/.antigravity.
@@ -44,5 +47,23 @@ func TestHomeIsAProjectOnceItIsOne(t *testing.T) {
 	}
 	if !launcher(t, `["/p"]`).Projectless(home) {
 		t.Fatal("home stood for a project")
+	}
+}
+
+func TestASessionKeepsItsAccountAndANewOneTakesItsProjects(t *testing.T) {
+	home := t.TempDir()
+	os.WriteFile(filepath.Join(home, "desktop.json"), []byte(`{"projects":["/p","/q"],"repos":{"/p":{"accounts":{"claude":"work"}}}}`), 0o600)
+	l := New(&daemon.Daemon{}, registryFrom(t, home), configtest.Settings(t), nil)
+	twoAccounts(t, l)
+	for _, c := range []struct{ account, project, want string }{
+		{accounts.BuiltIn, "/p", accounts.BuiltIn},
+		{"work", "/q", "work"},
+		{"", "/p", "work"},
+		{"", "/q", accounts.BuiltIn},
+		{"on-another-machine", "/p", "work"},
+	} {
+		if got := l.SessionAccount("claude", c.account, c.project); got != c.want {
+			t.Errorf("account %q in %s: %q, want %q", c.account, c.project, got, c.want)
+		}
 	}
 }

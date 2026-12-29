@@ -687,17 +687,13 @@ func serve(sock, handed string) error {
 		}
 		return exe, env, nil
 	}})
-	codexVoice := voice.NewCodex(voice.CodexConfig{Recorder: []string{exe, "record-mic"}, Find: func() (string, []string, error) {
+	codexVoice := voice.NewCodex(voice.CodexConfig{Recorder: []string{exe, "record-mic"}, Find: func(to voice.To) (string, []string, error) {
 		env := d.LoginEnv()
 		codex, ok := l.Find(providers.Codex.ID, env)
 		if !ok || !filepath.IsAbs(codex) {
 			return "", nil, voice.ErrCodexNotInstalled
 		}
-		account, err := d.Accounts.Pick(providers.Codex.ID, "", "")
-		if err != nil {
-			return "", nil, err
-		}
-		return codex, d.Accounts.SignIn(env, providers.Codex.ID, account), nil
+		return codex, d.Accounts.SignIn(env, providers.Codex.ID, l.SessionAccount(providers.Codex.ID, to.Account, to.Project)), nil
 	}})
 	dictation := voice.NewDictation(claudeVoice, codexVoice)
 	srv := &ops.Server{

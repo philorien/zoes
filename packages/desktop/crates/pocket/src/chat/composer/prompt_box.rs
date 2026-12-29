@@ -97,7 +97,7 @@ impl ComposerState {
                     &cx.entity(),
                     &self.voice,
                     voice::Target::Chat(agent.id.clone()),
-                    &agent.provider,
+                    voice::Recipient::chat(agent),
                     id(format!("chat-mic:{terminal}")),
                     cx.reduce_motion(),
                 )

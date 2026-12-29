@@ -1,6 +1,7 @@
 package app.zoes.client
 
 import java.net.URLDecoder
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * `zoes://pair?v=1&h=<host:port>&c=<code>&n=<machine name>`, from the machine's QR code. pocketd still writes the
@@ -24,7 +25,6 @@ data class PairingLink(
             return PairingLink(host, code, params["n"].orEmpty().ifEmpty { host })
         }
 
-
         /** A pairing code is the 22 URL-safe base64 characters the machine shows. */
         fun isCode(code: String) = code.length == 22 && code.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }
 
@@ -35,6 +35,7 @@ data class PairingLink(
             val name = host.substring(0, colon)
             val port = host.substring(colon + 1)
             if (port.length !in 1..5 || !port.all { it in '0'..'9' } || port.toInt() !in 1..65535) return false
+            if ("http://$host".toHttpUrlOrNull() == null) return false
             if (name.startsWith("[")) {
                 if (!name.endsWith("]")) return false
                 val v6 = name.substring(1, name.length - 1)

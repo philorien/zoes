@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -192,5 +193,21 @@ class GitStoreTest {
     fun `a failed push names the machine`() = timed {
         withContext(thread) { host.git.push("/t") }
         assertEquals("Not connected to studio", changes.value.error)
+    }
+
+    @Test
+    fun `history switched to every branch drops the late page of the one before`() = timed {
+        val peer = shown()
+        fun answer(asked: JsonObject, sha: String) = peer.send("""{"type":"git.log","id":${asked["id"]},"tree":"/t","tips":{},"commits":[{"sha":"$sha","parents":[],"subject":"s","author":"a","at":1}],"more":false}""")
+        val first = launch(thread) { host.git.loadHistory("/t") }
+        val one = peer.next("git.log")
+        launch(thread) { host.git.loadHistory("/t", all = true) }
+        val every = peer.next("git.log")
+        answer(one, "one")
+        first.join()
+        val waiting = host.git.history("/t").value
+        assertTrue(waiting.commits.isEmpty() && waiting.loading)
+        answer(every, "every")
+        assertEquals(listOf("every"), host.git.history("/t").first { !it.loading }.commits.map { it.sha })
     }
 }

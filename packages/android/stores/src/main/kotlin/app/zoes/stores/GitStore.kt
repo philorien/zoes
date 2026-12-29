@@ -198,33 +198,38 @@ class GitStore(private val connection: DaemonConnection, private val scope: Coro
     /** The next page of history, continuing the graph's lanes. */
     suspend fun loadHistory(tree: String, all: Boolean = false) {
         val held = log(tree)
-        if (held.value.all != all) held.value = TreeHistory(all = all)
+        held.update { if (it.all == all) it else TreeHistory(all = all, generation = it.generation + 1) }
         if (!held.value.more) return
-        // A page whose tips moved empties the list, and then no row is left to ask for the first one again.
-        readLog(held) { do take(tree) while (value.commits.isEmpty() && value.more) }
+        readLog(held) { from, settle ->
+            // A page whose tips moved empties the list, and then no row is left to ask for the first one again.
+            do {
+                val skip = held.value.commits.size
+                val log = connection.request(ClientMessage.Log(tree, true.takeIf { all }, skip.takeIf { it > 0 })) as GitLog
+                settle { take(log, skip) }
+            } while (held.value.let { it.generation == from && it.commits.isEmpty() && it.more })
+        }
     }
 
     /** Reads the first page again, as after a commit. */
-    suspend fun refreshHistory(tree: String) = readLog(log(tree)) {
-        val log = connection.request(ClientMessage.Log(tree, true.takeIf { value.all })) as GitLog
-        update { it.takeFirst(log) }
+    suspend fun refreshHistory(tree: String) {
+        val held = log(tree)
+        readLog(held) { _, settle ->
+            val log = connection.request(ClientMessage.Log(tree, true.takeIf { held.value.all })) as GitLog
+            settle { takeFirst(log) }
+        }
     }
 
-    private suspend fun MutableStateFlow<TreeHistory>.take(tree: String) {
-        val skip = value.commits.size
-        val log = connection.request(ClientMessage.Log(tree, true.takeIf { value.all }, skip.takeIf { it > 0 })) as GitLog
-        update { it.take(log, skip) }
-    }
-
-    private suspend fun readLog(held: MutableStateFlow<TreeHistory>, read: suspend MutableStateFlow<TreeHistory>.() -> Unit) {
+    private suspend fun readLog(held: MutableStateFlow<TreeHistory>, read: suspend (from: Int, settle: (TreeHistory.() -> TreeHistory) -> Unit) -> Unit) {
         if (held.value.loading) return
         held.update { it.copy(loading = true) }
+        val generation = held.value.generation
+        fun settle(change: TreeHistory.() -> TreeHistory) = held.update { if (it.generation == generation) it.change() else it }
         try {
-            held.read()
+            read(generation, ::settle)
         } catch (e: DaemonError) {
-            held.update { it.copy(error = e.message) }
+            settle { copy(error = e.message) }
         } finally {
-            held.update { it.copy(loading = false) }
+            settle { copy(loading = false) }
         }
     }
 

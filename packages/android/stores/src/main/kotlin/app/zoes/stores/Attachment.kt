@@ -1,6 +1,8 @@
 package app.zoes.stores
 
 import app.zoes.wire.ClientMessage
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.Base64
 
 /** An image on its way to the machine, or there at `path`. */
@@ -26,6 +28,18 @@ fun refusal(name: String, size: Int): String? = when {
     name.substringAfterLast('.', "").lowercase() !in TYPES -> "Only images can be attached"
     size > MAX_BYTES -> "That image is over 20 MB"
     else -> null
+}
+
+/** An image's bytes, cut off once they pass what [refusal] lets through, so a huge file never fills the memory. */
+fun readImage(from: InputStream): ByteArray {
+    val read = ByteArrayOutputStream()
+    val piece = ByteArray(64 * 1024)
+    while (read.size() <= MAX_BYTES) {
+        val count = from.read(piece)
+        if (count < 0) break
+        read.write(piece, 0, count)
+    }
+    return read.toByteArray()
 }
 
 /** `data` as pocketd takes it: a piece a message, the last one marked. */

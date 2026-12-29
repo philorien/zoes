@@ -171,7 +171,7 @@ fun FilePreviewScreen(host: HostModel, tree: String, path: String, line: Int?, c
                     )
                 }
                 val last = listOfNotNull(
-                    read?.let { MenuItem("Share", R.drawable.ic_external) { share(it) } },
+                    read?.takeIf(FsRead::hasContent)?.let { MenuItem("Share", R.drawable.ic_external) { share(it) } },
                     MenuItem("Reload", R.drawable.ic_reload) { host.files.load(tree, relative) },
                 )
                 ZMenu(more, { more = false }, listOf(MenuSection(main), MenuSection(code), MenuSection(last)))

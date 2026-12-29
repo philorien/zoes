@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import app.zoes.stores.readImage
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +40,7 @@ fun rememberAttachPickers(onImage: (name: String, data: ByteArray?) -> Unit): At
 }
 
 private fun read(resolver: ContentResolver, uri: Uri): ByteArray? = try {
-    resolver.openInputStream(uri)?.use { it.readBytes() }
+    resolver.openInputStream(uri)?.use { readImage(it) }
 } catch (_: IOException) {
     null
 } catch (_: SecurityException) {

@@ -18,6 +18,8 @@ data class TreeHistory(
     val more: Boolean = true,
     val loading: Boolean = false,
     val error: String? = null,
+    /** Moved by each switch of `all`, so a reply for the other list is dropped. */
+    internal val generation: Int = 0,
 ) {
     /** Takes the page at `skip`; one that doesn't start where the list ends, or whose tips moved, starts the list over. */
     internal fun take(log: GitLog, skip: Int): TreeHistory = when {

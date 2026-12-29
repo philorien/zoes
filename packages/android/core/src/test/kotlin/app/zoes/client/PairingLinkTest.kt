@@ -44,6 +44,8 @@ class PairingLinkTest {
         assertFalse(PairingLink.isHost("studio.local:65536"))
         assertFalse(PairingLink.isHost("studio local:4711"))
         assertFalse(PairingLink.isHost("[]:4711"))
+        assertFalse(PairingLink.isHost("[1:2]:4711"))
+        assertFalse(PairingLink.isHost("studio..local:4711"))
         assertFalse(PairingLink.isHost(":4711"))
     }
 }

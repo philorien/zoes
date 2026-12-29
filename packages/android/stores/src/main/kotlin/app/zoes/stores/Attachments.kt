@@ -44,6 +44,7 @@ class Attachments(private val connection: DaemonConnection, private val scope: C
 
     /** Hands its images to another machine, where none has landed yet. */
     fun move(to: Attachments) {
+        if (to === this) return
         list.value.forEach { to.attach(it.name, it.data) }
         clear()
     }

@@ -116,7 +116,7 @@ data class NewSessionDraft(
         }
     }
 
-    /** Another project: the last one's base, branch or pull request and name don't carry over. */
+    /** Another project, or none yet: the last one's checkout, base, branch or pull request and name don't carry over. */
     fun picking(project: String): NewSessionDraft = if (project == this.project) this else fresh(project)
 
     /** Another agent drops the model and effort picked for the last one; access holds for any. */

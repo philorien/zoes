@@ -132,7 +132,7 @@ fun NewSessionScreen(first: HostModel, hosts: List<HostModel>, route: Route.NewS
     // A session left while it started leaves its images behind; a rotation doesn't.
     var fresh by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(Unit) {
-        if (fresh) first.picked.clear()
+        if (fresh) hosts.forEach { it.picked.clear() }
         fresh = false
     }
     BackHandler(enabled = drafted) { discarding = true }
@@ -194,7 +194,9 @@ fun NewSessionScreen(first: HostModel, hosts: List<HostModel>, route: Route.NewS
                         )
                     } else {
                         SetupForm(setup, host, hosts, prompted = prompt.text.isNotBlank(), onPickHost = {
+                            if (it.id == host.id) return@SetupForm
                             host.picked.move(it.picked)
+                            setup.draft = setup.draft.picking("")
                             hostId = it.id
                         })
                     }

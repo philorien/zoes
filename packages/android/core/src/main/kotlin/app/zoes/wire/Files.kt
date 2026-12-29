@@ -41,4 +41,7 @@ data class FsRead(
     val mime: String? = null,
     /** An image's bytes, up to 20 MB, in base64. */
     val data: String? = null,
-) : ServerMessage
+) : ServerMessage {
+    /** Whether the file's own content came: not for a binary, too large or unreadable one. */
+    val hasContent: Boolean get() = text != null || data != null
+}

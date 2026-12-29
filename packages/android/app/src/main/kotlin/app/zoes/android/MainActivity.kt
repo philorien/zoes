@@ -2,7 +2,9 @@ package app.zoes.android
 
 import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -28,6 +30,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) incoming = intent.pairingLink()
         val model = (application as ZoesApplication).model
         val appearance = AppearanceSetting(this)
+        // Before Android 9 the system gives a focus let go of to the next text field, which opens the keyboard on the screen just pushed.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) findViewById<View>(android.R.id.content).isFocusableInTouchMode = true
         setContent {
             val dark = appearance.dark()
             LaunchedEffect(dark) {

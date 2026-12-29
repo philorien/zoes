@@ -355,11 +355,11 @@ fn pill(id: ElementId, pill: Pill, still: bool, press: impl Fn(&ClickEvent, &mut
 }
 
 /// `voice` is `host`'s own, passed in because the chat box draws this while `host` is being updated.
-pub(crate) fn control(host: &Entity<ComposerState>, voice: &Voice<Target>, target: Target, id: ElementId, still: bool) -> Option<AnyElement> {
-    let (begin, end, of) = (host.clone(), host.clone(), target.clone());
+pub(crate) fn control(host: &Entity<ComposerState>, voice: &Voice<Target>, target: Target, agent: &str, id: ElementId, still: bool) -> Option<AnyElement> {
+    let (begin, end, of, agent) = (host.clone(), host.clone(), target.clone(), agent.to_string());
     match voice.show(&target) {
         Show::Hidden => None,
-        Show::Mic => Some(mic(id, move |_, window, cx| begin.update(cx, |this, cx| this.dictate(target.clone(), window, cx))).into_any_element()),
+        Show::Mic => Some(mic(id, move |_, window, cx| begin.update(cx, |this, cx| this.dictate(target.clone(), &agent, window, cx))).into_any_element()),
         Show::Pill(shown) => {
             Some(pill(id, shown, still, move |_, window, cx| _ = end.update(cx, |this, cx| this.stop_dictation(&of, window, cx))).into_any_element())
         }
@@ -379,7 +379,7 @@ impl ComposerState {
         if !self.voice.due_check(Instant::now()) {
             return;
         }
-        let reply = ask("voice.check", CHECK_WITHIN, cx);
+        let reply = ask(json!({ "op": "voice.check" }), CHECK_WITHIN, cx);
         cx.spawn(async move |this, cx| {
             let usable = reply.await.is_ok();
             _ = this.update(cx, |this, cx| {
@@ -390,12 +390,12 @@ impl ComposerState {
         .detach();
     }
 
-    fn dictate(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+    fn dictate(&mut self, target: Target, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !self.voice.begin(target) {
             return;
         }
         cx.notify();
-        let reply = ask("voice.start", START_WITHIN, cx);
+        let reply = ask(json!({ "op": "voice.start", "agent": agent }), START_WITHIN, cx);
         cx.spawn_in(window, async move |this, cx| {
             let reply = reply.await.map(|_| ());
             _ = this.update_in(cx, |this, window, cx| {
@@ -416,7 +416,7 @@ impl ComposerState {
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(HEAR_EVERY).await;
-                let Ok(reply) = this.update(cx, |_, cx| ask("voice.heard", HEAR_EVERY * 5, cx)) else { return };
+                let Ok(reply) = this.update(cx, |_, cx| ask(json!({ "op": "voice.heard" }), HEAR_EVERY * 5, cx)) else { return };
                 let heard = reply.await;
                 let on = this.update_in(cx, |this, window, cx| {
                     let Some(target) = this.voice.listening().filter(|(_, at)| *at == since).map(|(t, _)| t.clone()) else { return false };
@@ -458,7 +458,7 @@ impl ComposerState {
     }
 
     fn end(&mut self, op: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        let reply = ask(op, END_WITHIN, cx);
+        let reply = ask(json!({ "op": op }), END_WITHIN, cx);
         cx.spawn_in(window, async move |this, cx| {
             let reply = reply.await.map(|m| m.text);
             _ = this.update_in(cx, |this, window, cx| {
@@ -539,11 +539,11 @@ fn keep(target: &Target, before: Option<Shown>, written: Option<Shown>) -> Optio
 }
 
 /// An op of this machine's pocketd, answered off the UI thread: voice is always local, wherever the chat's project is.
-fn ask(op: &'static str, within: Duration, cx: &mut Context<ComposerState>) -> Task<Result<daemon::Msg, String>> {
-    cx.background_executor().spawn(async move { daemon::request_to(&daemon::Endpoint::own(), &json!({ "op": op }), within) })
+fn ask(request: serde_json::Value, within: Duration, cx: &mut Context<ComposerState>) -> Task<Result<daemon::Msg, String>> {
+    cx.background_executor().spawn(async move { daemon::request_to(&daemon::Endpoint::own(), &request, within) })
 }
 
-/// Checks for voice at launch and again when the window is used, which is when Claude Code may have been installed or signed in.
+/// Checks for voice at launch and again when the window is used, which is when Claude Code or Codex may have been installed or signed in.
 pub(super) fn watch(window: &mut Window, cx: &mut Context<Desktop>) -> Subscription {
     let check = |d: &mut Desktop, cx: &mut App| d.chats.composer.update(cx, |c, cx| c.check_voice(cx));
     cx.spawn(async move |this, cx| _ = this.update(cx, |d, cx| check(d, cx))).detach();

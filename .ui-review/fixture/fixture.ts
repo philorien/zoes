@@ -24,7 +24,7 @@
 // FIXTURE_INSPECT_MS=<ms> delays each worktree.inspect reply, as git over a big tree does.
 // FIXTURE_NO_AUTOMATIONS=1 sends no automations and no runs, as on a first launch.
 // Voice dictation: voice.check succeeds and voice.stop answers $FIXTURE_VOICE_TEXT (default "Refactor the login handler to use OAuth"),
-// voice.start after $FIXTURE_VOICE_START_MS (default 300). FIXTURE_VOICE=off fails the check as a machine without a Claude.ai login does;
+// voice.start after $FIXTURE_VOICE_START_MS (default 300). FIXTURE_VOICE=off fails the check as a machine without a Claude.ai or ChatGPT login does;
 // FIXTURE_VOICE=fail fails voice.start as a silent microphone does. Each voice op is logged to pocketd-frames-voice.jsonl.
 // FIXTURE_NO_HOSTS=1 leaves out hosts.v1, as a pocketd older than the hosts move, with devbox saved in desktop.json.
 // FIXTURE_HOST_FILES=1 runs devbox's own pocketd on its socket, answering status, the file reads the host finder makes, file writes and git in its
@@ -1279,7 +1279,7 @@ const ops = (c: Socket, first: Buffer) => {
         if (process.env.FIXTURE_LOG) appendFileSync(process.env.FIXTURE_LOG.replace(/\.jsonl$/, "-voice.jsonl"), JSON.stringify(op) + "\n");
         const voice = process.env.FIXTURE_VOICE;
         if (op.op === "voice.check")
-          reply(voice === "off" ? { ev: "error", error: "Sign in to Claude Code with a Claude.ai account to use voice" } : { ev: "ok" });
+          reply(voice === "off" ? { ev: "error", error: "Sign in to Claude Code with a Claude.ai account to use voice\nSign in to Codex with ChatGPT to use voice" } : { ev: "ok" });
         else if (op.op === "voice.start")
           setTimeout(() => reply(voice === "fail" ? { ev: "error", error: "No audio detected from microphone." } : { ev: "ok" }), Number(process.env.FIXTURE_VOICE_START_MS ?? 300));
         else if (op.op === "voice.stop") reply({ ev: "ok", text: process.env.FIXTURE_VOICE_TEXT ?? "Refactor the login handler to use OAuth" });

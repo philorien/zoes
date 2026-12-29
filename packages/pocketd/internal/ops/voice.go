@@ -2,14 +2,14 @@ package ops
 
 import "context"
 
-func (s *Server) voiceOp(ctx context.Context, op string) Msg {
+func (s *Server) voiceOp(ctx context.Context, m Msg) Msg {
 	var text string
 	var err error
-	switch op {
+	switch m.Op {
 	case "voice.check":
 		err = s.Voice.Check(ctx)
 	case "voice.start":
-		err = s.Voice.Start(ctx)
+		err = s.Voice.Start(ctx, m.Agent)
 	case "voice.heard":
 		text = s.Voice.Heard()
 	case "voice.stop":

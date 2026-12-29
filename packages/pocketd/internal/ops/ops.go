@@ -63,7 +63,8 @@ type Msg struct {
 	// Login spawns the host's login shell in its login env, running Argv in it when set.
 	Login bool     `json:"login,omitempty"`
 	Argv  []string `json:"argv,omitempty"`
-	// Agent is the provider Argv runs, Cmd being a shell, so it starts on its Project's account.
+	// Agent is the provider Argv runs, Cmd being a shell, so it starts on its Project's account; for voice.start, the one
+	// dictated to.
 	Agent  string `json:"agent,omitempty"`
 	SignIn bool   `json:"-"`
 	// The rest are exec's and fs.*'s.
@@ -224,7 +225,7 @@ type Server struct {
 	// Accounts answers the accounts.* ops; nil refuses them.
 	Accounts func(ctx context.Context, m Msg) Msg
 	// Voice answers the voice.* ops; nil refuses them.
-	Voice *voice.Voice
+	Voice *voice.Dictation
 	// Cloud answers the cloud.* ops; nil refuses them. It is called in the order the ops arrive, so a cancel can't
 	// overtake the login before it, and the func it returns does what may wait on the network.
 	Cloud func(m Msg) func(ctx context.Context) Msg
@@ -462,8 +463,8 @@ func (s *Server) handle(c *Conn, who peer.Principal) {
 				c.Send(Msg{Ev: "error", Error: "voice unsupported"})
 				continue
 			}
-			// Starting waits on claude, and stopping on its transcript.
-			go func() { c.Send(s.voiceOp(ctx, m.Op)) }()
+			// Starting waits on the agent, and stopping on its transcript.
+			go func() { c.Send(s.voiceOp(ctx, m)) }()
 			continue
 		case "cloud.status", "cloud.login", "cloud.logout", "cloud.cancel":
 			if s.Cloud == nil {

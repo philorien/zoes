@@ -290,12 +290,21 @@ const crew = [
 		}
 	}
 	@supports (background: image-set(url("a") type("image/avif"))) {
-		.bridge { --art: image-set(url("/orbit/mission.avif") type("image/avif"), url("/orbit/mission.webp") type("image/webp")); }
+		.bridge {
+			--art: image-set(url("/orbit/mission.avif") type("image/avif"), url("/orbit/mission.webp") type("image/webp"));
+			--evening: image-set(url("/orbit/paper/evening.avif") type("image/avif"), url("/orbit/paper/evening.webp") type("image/webp"));
+		}
 		@media (max-aspect-ratio: 4/5) {
-			.bridge { --art: image-set(url("/orbit/mission-mobile.avif") type("image/avif"), url("/orbit/mission-mobile.webp") type("image/webp")); }
+			.bridge {
+				--art: image-set(url("/orbit/mission-mobile.avif") type("image/avif"), url("/orbit/mission-mobile.webp") type("image/webp"));
+				--evening: image-set(url("/orbit/paper/evening-mobile.avif") type("image/avif"), url("/orbit/paper/evening-mobile.webp") type("image/webp"));
+			}
 		}
 		@media (max-width: 480px) and (max-aspect-ratio: 4/5) and (max-resolution: 2x) {
-			.bridge { --art: image-set(url("/orbit/mission-mobile-828.avif") type("image/avif"), url("/orbit/mission-mobile-828.webp") type("image/webp")); }
+			.bridge {
+				--art: image-set(url("/orbit/mission-mobile-828.avif") type("image/avif"), url("/orbit/mission-mobile-828.webp") type("image/webp"));
+				--evening: image-set(url("/orbit/paper/evening-mobile-828.avif") type("image/avif"), url("/orbit/paper/evening-mobile-828.webp") type("image/webp"));
+			}
 		}
 	}
 </style>

@@ -134,6 +134,10 @@ const pr = `<div class="pr">
 	<p>What happens if a worktree has been deleted? Please cover that case before merging.</p>
 	<div class="check">${ui.seal(16)} Approved after the regression test passed</div>
 </div>`;
+// The other avatars are 208px or less to begin with.
+export const avatarSrcset = (avatar) => ["research", "write"].includes(avatar)
+	? `/orbit/paper/${avatar}-208.webp 208w, /orbit/paper/${avatar}.webp 396w` : undefined;
+
 export const desktop = ui.appWindow({
 	interactive: true, label: "Session restore demo",
 	rail: false, sidebar,

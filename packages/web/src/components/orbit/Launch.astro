@@ -1,5 +1,5 @@
 ---
-import { desktop, sessions } from "./launch.js";
+import { avatarSrcset, desktop, sessions } from "./launch.js";
 ---
 <section id="features" aria-labelledby="launch">
 	<h2 id="launch">Four agents. <span>One fix.</span></h2>
@@ -7,7 +7,7 @@ import { desktop, sessions } from "./launch.js";
 	<div class="tasks" role="group" aria-label="Preview a session">
 		{sessions.map(({ label, avatar, color, title }, i) => (
 			<button aria-pressed={i === 0} data-title={title} data-avatar={avatar} style={`--color:${color}`}>
-				<img loading="lazy" width="46" height="46" src={`/orbit/paper/${avatar}.webp`} alt="">{label}
+				<img loading="lazy" width="46" height="46" src={`/orbit/paper/${avatar}.webp`} srcset={avatarSrcset(avatar)} sizes="46px" alt="">{label}
 			</button>
 		))}
 	</div>

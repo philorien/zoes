@@ -2,6 +2,7 @@
 import { icon, metaDiff, providerIcon, toggle, button } from "../../lib/ui.js";
 import CloudMachines from "../CloudMachines.astro";
 import { delegated, hosts, automation, mobile } from "./examples.js";
+import { avatarSrcset } from "./launch.js";
 ---
 <section class="tools" aria-label="Workspace features">
 	<div class="orchestrator" id="orchestrator">
@@ -20,7 +21,7 @@ import { delegated, hosts, automation, mobile } from "./examples.js";
 				))}
 			</svg>
 			{["research", "build", "write", "plan"].map(name => (
-				<img loading="lazy" width="100" height="100" alt="" src={`/orbit/paper/${name}.webp`}>
+				<img loading="lazy" width="100" height="100" alt="" src={`/orbit/paper/${name}.webp`} srcset={avatarSrcset(name)} sizes="(max-width: 540px) 21vw, 85px">
 			))}
 			<div class="window" set:html={delegated} />
 		</div>
@@ -34,17 +35,19 @@ import { delegated, hosts, automation, mobile } from "./examples.js";
 		<CloudMachines />
 	</div>
 	<div class="grid">
-		<article id="hosts" style="--scene:left top">
+		<article id="hosts" style="--corner:0 auto auto 0">
 			<h3 id="machines"><a href="/docs/hosts">Machines over SSH <Fragment set:html={icon("arrow-right", 22)} /></a></h3>
 			<p>Connect a Mac, Linux server, or Windows PC. Run builds there or <a href="/docs/move">move a session</a> with its chat, branch, and uncommitted changes.</p>
 			<div class="visual" aria-hidden="true">
+				<img class="scene" src="/orbit/paper/landscapes.webp" loading="lazy" width="1586" height="992" alt="">
 				<div class="window" set:html={hosts} />
 			</div>
 		</article>
-		<article id="accounts" style="--scene:right top">
+		<article id="accounts" style="--corner:0 0 auto auto">
 			<h3><a href="/docs/agents#install-and-sign-in">Auto-switch accounts <Fragment set:html={icon("arrow-right", 22)} /></a></h3>
 			<p>When Claude Code or Codex hits a usage limit, Zoes can continue the turn on another account for that agent.</p>
 			<div class="visual" aria-hidden="true">
+				<img class="scene" src="/orbit/paper/landscapes.webp" loading="lazy" width="1586" height="992" alt="">
 				<div class="window accounts z-ui">
 					<strong>Switch at limit <Fragment set:html={toggle(true)} /></strong>
 					{["Work", "Personal"].map((name, i) => (
@@ -58,10 +61,11 @@ import { delegated, hosts, automation, mobile } from "./examples.js";
 				</div>
 			</div>
 		</article>
-		<article id="checkpoints" style="--scene:left bottom">
+		<article id="checkpoints" style="--corner:auto auto 0 0">
 			<h3><a href="/docs/checkpoints">Checkpoints <Fragment set:html={icon("arrow-right", 22)} /></a></h3>
 			<p>Inspect what changed after a prompt. Go back to that point in the chat and choose whether to restore the files too.</p>
 			<div class="visual" aria-hidden="true">
+				<img class="scene" src="/orbit/paper/landscapes.webp" loading="lazy" width="1586" height="992" alt="">
 				<div class="window rewind z-ui">
 					<strong><Fragment set:html={icon("undo")} /> Edit from here</strong>
 					<div>Restore sessions after a restart</div>
@@ -70,16 +74,18 @@ import { delegated, hosts, automation, mobile } from "./examples.js";
 				</div>
 			</div>
 		</article>
-		<article id="automations" style="--scene:right bottom">
+		<article id="automations" style="--corner:auto 0 0 auto">
 			<h3><a href="/docs/automations">Automations <Fragment set:html={icon("arrow-right", 22)} /></a></h3>
 			<p>Run the session restore tests every morning. Each run gets its own session, even with the app closed.</p>
 			<div class="visual" aria-hidden="true">
+				<img class="scene" src="/orbit/paper/landscapes.webp" loading="lazy" width="1586" height="992" alt="">
 				<div class="window" set:html={automation} />
 			</div>
 		</article>
 	</div>
 </section>
 <section id="mobile">
+	<img class="scene" src="/orbit/paper/night.webp" loading="lazy" width="2098" height="749" alt="">
 	<div class="copy">
 		<h2>Zoes <span>Mobile</span></h2>
 		<p>Get a push notification when an agent needs you. Read the diff, approve a command, or reply from your iPhone.</p>
@@ -148,14 +154,16 @@ import { delegated, hosts, automation, mobile } from "./examples.js";
 		box-shadow: 0 0 0 6px #fffaf0, 0 2px 0 6px #d7bca0, 3px 8px 16px #64361730;
 	}
 	.visual {
-		position: relative;
 		margin-top: auto;
 		display: grid;
 		place-items: center;
 		min-height: clamp(312px, 30vw, 354px);
 		padding: 34px 8%;
-		background: url("/orbit/paper/landscapes.webp") var(--scene) / 200.5% 200.5% no-repeat;
 	}
+	.visual, #mobile { position: relative; isolation: isolate; overflow: clip; }
+	/* Not a background: those have no loading="lazy". */
+	.scene { position: absolute; z-index: -1; max-width: none; }
+	.visual .scene { inset: var(--corner); width: 200.5%; height: 200.5%; }
 	.visual .window { width: min(100%, 336px); }
 	.visual strong { display: flex; align-items: center; gap: 8px; font-size: 15px; }
 	.accounts, .rewind { padding: 18px; }
@@ -171,7 +179,8 @@ import { delegated, hosts, automation, mobile } from "./examples.js";
 	.rewind strong { padding-bottom: 18px; }
 	.stats { display: flex; gap: 6px; margin: 7px 0 20px; }
 	.rewind :global(.z-button) { width: 100%; margin-top: 6px; }
-	#mobile { background: #40112f url("/orbit/paper/night.webp") right bottom / max(100%, 1568px) 100% no-repeat; color: #fff5dd; overflow: clip; }
+	#mobile { background: #40112f; color: #fff5dd; }
+	#mobile .scene { right: 0; bottom: 0; width: max(100%, 1568px); height: 100%; }
 	#mobile h2 { text-shadow: none; }
 	#mobile h2 span { color: #ffbc68; }
 	#mobile p { color: #fce5d5; }
@@ -213,7 +222,7 @@ import { delegated, hosts, automation, mobile } from "./examples.js";
 		#sandboxes :global(.cloud-machines) { order: 0; margin-top: 36px; }
 		.flow, .mobile-art { width: min(100%, 600px); margin: 54px auto 0; }
 		.grid { gap: 54px 32px; }
-		#mobile { background-position: center bottom; }
+		#mobile .scene { right: 50%; translate: 50%; }
 		#mobile .copy { padding-bottom: 0; }
 		.mobile-art { margin-top: 0; }
 	}

@@ -25,3 +25,10 @@ func TestAnEnvWithNoPathGainsOne(t *testing.T) {
 		t.Errorf("WithFolders = %q, want %q", got, want)
 	}
 }
+
+func TestADriveRootIsNotTakenForTheDrivesCurrentFolder(t *testing.T) {
+	got := WithFolders([]string{"Path=C:"}, []string{`C:\`, `c:\\`})
+	if want := []string{`Path=C:;C:\`}; !slices.Equal(got, want) {
+		t.Errorf("WithFolders = %q, want %q", got, want)
+	}
+}

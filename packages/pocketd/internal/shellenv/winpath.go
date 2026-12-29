@@ -15,7 +15,14 @@ func WithFolders(env, folders []string) []string {
 			at, path = i, strings.Split(v, ";")
 		}
 	}
-	folded := func(dir string) string { return strings.ToLower(strings.TrimRight(dir, `\`)) }
+	folded := func(dir string) string {
+		short := strings.TrimRight(dir, `\`)
+		// `C:\` is the drive's root, but `C:` is the folder it is currently in.
+		if short != dir && strings.HasSuffix(short, ":") {
+			short += `\`
+		}
+		return strings.ToLower(short)
+	}
 	seen := map[string]bool{}
 	for _, dir := range path {
 		seen[folded(dir)] = true

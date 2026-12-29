@@ -223,7 +223,9 @@ impl Desktop {
         let updates = Updates::new(&mut store, cx);
         let star = cx.new(|_| Star::new(&mut store, &updates.update, crate::star::unix_now()));
         let star_subs = cx.subscribe_in(&star, window, Self::on_star_event);
-        let agent_cli_subs = cx.subscribe_in(&sidebar.read(cx).agent_cli.clone(), window, Self::on_agent_cli_event);
+        let agent_cli = sidebar.read(cx).agent_cli.clone();
+        // The new-session page draws this machine's install, so it redraws with it.
+        let agent_cli_subs = [cx.subscribe_in(&agent_cli, window, Self::on_agent_cli_event), cx.observe(&agent_cli, |_, _, cx| cx.notify())];
         let (side_panel, side_panel_subs) = SidePanel::new(&store, window, cx);
         let creates_subs = cx.subscribe_in(&creates, window, Self::on_creates_event);
         let terminals = cx.new(|_| Terminals::new(crate::terminals::sessions::config(&store.terminal)));
@@ -262,7 +264,7 @@ impl Desktop {
         _subs.push(palette_subs);
         _subs.push(graph_subs);
         _subs.push(star_subs);
-        _subs.push(agent_cli_subs);
+        _subs.extend(agent_cli_subs);
         _subs.extend(side_panel_subs);
         _subs.push(creates_subs);
         _subs.extend(sidebar_subs);

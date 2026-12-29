@@ -2,6 +2,7 @@ pub(crate) use project::start::{Blocker, blocker};
 
 use super::side::Side;
 use super::{NewForm, NewFormEvent};
+use crate::agent_cli::Row;
 use agents::providers;
 use agents::setup::Phase;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -34,17 +35,11 @@ pub(super) fn button(id: &'static str, glyph: Option<&str>, label: String, prima
 }
 
 /// What the page says of an agent with no CLI on `machine`; the command ends it, so nothing runs into what is typed.
-fn install_note(agent: &str, machine: &str, command: &str, windows: bool) -> String {
+fn install_note(agent: &str, machine: &str, command: &str) -> String {
     if command.is_empty() {
         return i18n::tf("{} isn't installed on {}. Install it there, then check again.", &[agent, machine]);
     }
-    // Windows' pocketd keeps the PATH it started with, so a fresh install may need a restart to be found.
-    let template = if windows {
-        "{} isn't installed on {}. Restart Zoes there if it isn't found after installing. To install it, run: {}"
-    } else {
-        "{} isn't installed on {}. To install it, run: {}"
-    };
-    i18n::tf(template, &[agent, machine, command])
+    i18n::tf("{} isn't installed on {}. To install it, run: {}", &[agent, machine, command])
 }
 
 pub(super) fn note(lead: AnyElement, text: String, failed: bool) -> Div {
@@ -165,20 +160,39 @@ impl NewForm {
                 )
             }
             Some(Blocker::NotInstalled) => {
+                let agent = provider_name(&side.agent);
                 let command = providers::install_command(&side.agent, side.windows);
-                let text = install_note(provider_name(&side.agent), &m.name, command, side.windows);
+                if side.install == Some(Row::Busy) {
+                    let text = i18n::tf("Installing {} on {}…", &[agent, &m.name]);
+                    return Some(note(spinner("form-agent-installing", 13., TEXT_3).into_any_element(), text, false));
+                }
+                let failed = side.install == Some(Row::Failed);
+                let (lead, text) = if failed {
+                    (icon("circle-x", 15., FAILED).into_any_element(), i18n::tf("Couldn't install {} on {}.", &[agent, &m.name]))
+                } else {
+                    (provider_icon(&side.agent, 15., TEXT).into_any_element(), install_note(agent, &m.name, command))
+                };
+                // A failed install's output starts with the command, so copying it covers both.
+                let copied = if failed { side.install_error.clone().unwrap_or_default() } else { command.to_string() };
+                let copy = if failed { "Copy error" } else { "Copy command" };
                 Some(
-                    note(provider_icon(&side.agent, 15., TEXT).into_any_element(), text, false)
-                        .when(!command.is_empty(), |d| {
+                    note(lead, text, failed)
+                        .when(!copied.is_empty(), |d| {
                             d.child(
-                                button("form-agent-copy-install", None, i18n::t("Copy command").into(), false)
-                                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.into())))),
+                                button("form-agent-copy-install", None, i18n::t(copy).into(), false)
+                                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())))),
                             )
                         })
                         .child(
-                            button("form-agent-install-check", None, i18n::t("Check again").into(), true)
+                            button("form-agent-install-check", None, i18n::t("Check again").into(), side.install.is_none())
                                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(NewFormEvent::CheckInstall))),
-                        ),
+                        )
+                        .when(side.install.is_some(), |d| {
+                            d.child(
+                                button("form-agent-install", None, i18n::t(if failed { "Try again" } else { "Install" }).into(), true)
+                                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(NewFormEvent::InstallAgent))),
+                            )
+                        }),
                 )
             }
             Some(Blocker::Agent) if m.direct => Some(
@@ -215,13 +229,9 @@ mod tests {
     #[test]
     fn a_missing_cli_is_named_with_how_to_get_it() {
         assert_eq!(
-            install_note("Claude Code", "This Mac", "curl -fsSL https://claude.ai/install.sh | bash", false),
+            install_note("Claude Code", "This Mac", "curl -fsSL https://claude.ai/install.sh | bash"),
             "Claude Code isn't installed on This Mac. To install it, run: curl -fsSL https://claude.ai/install.sh | bash"
         );
-        assert!(
-            install_note("Claude Code", "This PC", "irm x | iex", true)
-                .ends_with("Restart Zoes there if it isn't found after installing. To install it, run: irm x | iex")
-        );
-        assert_eq!(install_note("Cursor", "box", "", true), "Cursor isn't installed on box. Install it there, then check again.");
+        assert_eq!(install_note("Cursor", "box", ""), "Cursor isn't installed on box. Install it there, then check again.");
     }
 }

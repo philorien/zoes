@@ -1165,6 +1165,20 @@ const STEPS: &[(&str, Step)] = &[
         d.agents.host_providers.insert("devbox".into(), vec![agents::providers::ProviderInfo { id: "claude".into(), ..Default::default() }]);
         cx.notify();
     }),
+    // The page's Install button, part way and after its installer failed.
+    ("form-installing", |d, _, cx| {
+        d.sidebar.read(cx).agent_cli.clone().update(cx, |a, cx| {
+            crate::agent_cli::set(&mut a.installs, "claude", crate::agent_cli::Job::Running);
+            cx.notify();
+        });
+    }),
+    ("form-install-failed", |d, _, cx| {
+        d.sidebar.read(cx).agent_cli.clone().update(cx, |a, cx| {
+            let failed = "$ curl -fsSL https://claude.ai/install.sh | bash\ncurl: (6) Could not resolve host: claude.ai";
+            crate::agent_cli::set(&mut a.installs, "claude", crate::agent_cli::Job::Failed(failed.into()));
+            cx.notify();
+        });
+    }),
     // 10.0.4.12 is retrying, so the page holds its project and says why nothing starts.
     ("form-offline", |d, window, cx| {
         d.set_machine_filter(MachineFilter::Only(Space::Host("10-0-4-12".into())), cx);

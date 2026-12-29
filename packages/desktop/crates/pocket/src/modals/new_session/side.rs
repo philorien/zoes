@@ -1,5 +1,6 @@
 use super::machine::Blocker;
 use super::machine::Machine;
+use crate::agent_cli::Row;
 use crate::composer::Chips;
 use gpui_kit::Entity;
 use std::path::PathBuf;
@@ -20,6 +21,10 @@ pub(crate) struct Side {
     pub(crate) signing_in: bool,
     /// Whether the picked machine runs Windows.
     pub(crate) windows: bool,
+    /// Where the picked agent's install on this machine stands; none where the page can't run one.
+    pub(crate) install: Option<Row>,
+    /// What the failed install printed.
+    pub(crate) install_error: Option<String>,
     pub(crate) machines: Vec<Machine>,
     pub(crate) host: Option<String>,
     pub(crate) blocker: Option<Blocker>,

@@ -544,8 +544,9 @@ pub const IDS: [&str; COUNT] = {
 
 /// The command that installs `id` on a machine running Windows or not; empty when this build knows none for it.
 pub fn install_command(id: &str, windows: bool) -> &'static str {
-    let command = known(id).install.command;
-    match (windows, known(id).id) {
+    let Some(agent) = get(id) else { return "" };
+    let command = agent.install.command;
+    match (windows, agent.id) {
         (false, _) => command,
         (true, "claude") => "irm https://claude.ai/install.ps1 | iex",
         (true, "codex") => r#"powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex""#,
@@ -658,6 +659,7 @@ mod tests {
         assert!(install_command("codex", true).contains("install.ps1"));
         assert_eq!(install_command("opencode", true), "npm i -g opencode-ai");
         assert_eq!(install_command("cursor", true), "");
+        assert_eq!(install_command("nobody", false), "", "an agent this build doesn't know isn't given another's command");
         for id in IDS {
             let command = install_command(id, true);
             assert!(!command.contains("| bash") && !command.contains("| sh"), "{id}: {command}");

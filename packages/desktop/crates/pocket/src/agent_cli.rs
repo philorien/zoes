@@ -93,13 +93,13 @@ impl AgentCli {
         self.installed = providers::IDS.into_iter().filter(|id| providers.iter().any(|p| p.id == *id && p.available)).collect();
         for (id, j) in self.installs.iter_mut() {
             let id: &'static str = id;
-            if let Job::Finding(output) = j {
-                let command = providers::install_command(id, cfg!(windows));
-                *j = if self.installed.contains(&id) {
-                    Job::Done
-                } else {
-                    failed(command, &format!("{output}\nInstalled, but pocketd doesn't find {} on its PATH.", providers::known(id).command))
-                };
+            match j {
+                Job::Finding(_) | Job::Failed(_) if self.installed.contains(&id) => *j = Job::Done,
+                Job::Finding(output) => {
+                    let command = providers::install_command(id, cfg!(windows));
+                    *j = failed(command, &format!("{output}\nInstalled, but pocketd doesn't find {} on its PATH.", providers::known(id).command));
+                }
+                _ => {}
             }
         }
         let first = !self.providers_received;
@@ -342,6 +342,16 @@ mod tests {
         let command = ::agents::providers::install_command("codex", cfg!(windows));
         assert!(a.error("codex").unwrap().starts_with(&format!("$ {command}\nok\n")));
         assert!(a.shows_install() && a.set_up(), "it stays to say the Mac is set");
+    }
+
+    #[test]
+    fn a_failed_install_is_ready_once_pocketd_finds_the_agent() {
+        let mut a = AgentCli::default();
+        set(&mut a.installs, "claude", Job::Failed("curl: (6)".into()));
+        sync(&mut a, &found(&[]), false);
+        assert_eq!(a.install_row("claude"), Row::Failed);
+        sync(&mut a, &found(&["claude"]), false);
+        assert_eq!((a.install_row("claude"), a.error("claude")), (Row::Ready, None), "installed by hand, then checked again");
     }
 
     #[test]

@@ -1152,7 +1152,6 @@ const STEPS: &[(&str, Step)] = &[
     }),
     ("form-space-devbox", |d, window, cx| d.pick_machine("devbox".into(), window, cx)),
     ("form-mac", |d, window, cx| d.pick_machine(String::new(), window, cx)),
-    // No agent's CLI is on this Mac, or none is on devbox.
     ("form-no-agent", |d, _, cx| {
         d.agents.providers = ["claude", "codex"].map(|id| agents::providers::ProviderInfo { id: id.into(), ..Default::default() }).to_vec();
         cx.notify();
@@ -1165,7 +1164,6 @@ const STEPS: &[(&str, Step)] = &[
         d.agents.host_providers.insert("devbox".into(), vec![agents::providers::ProviderInfo { id: "claude".into(), ..Default::default() }]);
         cx.notify();
     }),
-    // The page's Install button, part way and after its installer failed.
     ("form-installing", |d, _, cx| {
         d.sidebar.read(cx).agent_cli.clone().update(cx, |a, cx| {
             crate::agent_cli::set(&mut a.installs, "claude", crate::agent_cli::Job::Running);

@@ -189,6 +189,18 @@ func (s *Store) Env(provider, id string) []string {
 	return env
 }
 
+// SignIn is env with provider's CLI signed in to account id, and to no other.
+func (s *Store) SignIn(env []string, provider, id string) []string {
+	account := s.Env(provider, id)
+	if account == nil {
+		return env
+	}
+	return slices.Concat(slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(Unset, k)
+	}), account)
+}
+
 func envKey(provider string) string {
 	return loginOf(provider).envKey()
 }

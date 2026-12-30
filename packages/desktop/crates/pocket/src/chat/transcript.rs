@@ -157,6 +157,7 @@ pub(crate) struct View {
     editing: Option<edit::Editing>,
     /// Where the pointer is on the prompt timeline; its moves redraw only the transcript.
     pub(super) pointer: Entity<timeline::Pointer>,
+    hovered: Entity<meta::Hovered>,
     /// Where the prompt timeline's long tick is sliding.
     pub(super) lit: Option<timeline::Lit>,
     /// Whether the chat has shown what it opened with; text after that streams in.
@@ -270,6 +271,7 @@ impl View {
             sticky_open: None,
             editing: None,
             pointer,
+            hovered: cx.new(|_| meta::Hovered::default()),
             lit: None,
             primed: false,
             at_top,
@@ -477,8 +479,7 @@ impl View {
         let lengths = |t: &Transcript| latest_texts(t).map(|m| (m.id.clone(), m.text.len())).collect::<HashMap<_, _>>();
         let before = (self.session.revision() != agents.revision(&agent.id)).then(|| lengths(&self.session.transcript));
         let tail = self.session.live_tail().map(|f| self.session.transcript.turns[f].id.clone());
-        self.session.outgoing.set_compacting(agent.compacting);
-        if let Some((changed, range, count)) = self.session.update_agent(agents, &agent.id, &agent.provider, super::composer::working(agent), now_ms()) {
+        if let Some((changed, range, count)) = self.session.update_agent(agents, agent, super::composer::working(agent), now_ms()) {
             if let Some(turn) = chat::settled_tail(tail.as_deref(), &self.session.transcript) {
                 self.settled = Some((format!("{turn}#fold"), Instant::now()));
             }
@@ -787,7 +788,7 @@ fn prompt_bubble(
         let key = format!("prompt:{id}");
         user_bubble::actions(id, view.copied(&key), copy(key, text.to_string(), cx), None, Some(at))
     });
-    div().flex().flex_col().items_end().gap(px(4.)).child(bubble).child(under)
+    div().group(user_bubble::PROMPT_GROUP).flex().flex_col().items_end().gap(px(4.)).child(bubble).child(under)
 }
 
 /// The colours of the code each quote in a prompt holds, once worked out; the first ask for them is left in `highlight`.
@@ -1434,7 +1435,8 @@ impl View {
                                 let emit = cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(ViewEvent::ShowTurn(seq)));
                                 meta::changed(&id, c.files, c.added, c.removed, emit)
                             });
-                        meta::meta(&id, view.copied(&key), copy(key.clone(), answer(t, turns), cx), retry, changed, worked, at)
+                        meta::meta(&id, view.copied(&key), copy(key.clone(), answer(t, turns.clone()), cx), retry, changed, worked, at)
+                            .opacity(if view.hovered.read(cx).is_on(&t.turns[turns.start].id) { 1. } else { 0. })
                     }
                     None => return div().id(SharedString::from(id)).into_any_element(),
                 },
@@ -1459,6 +1461,7 @@ impl View {
                     live => fold::live_fold(&id, fold::live_label(who, &model, &live), open, cx.reduce_motion(), on_toggle),
                 }
             }
+            Row::Working if side.agent.waking => fold::live(&id, i18n::t("Starting…").into(), cx.reduce_motion()),
             Row::Working if s.outgoing.compacting() => working::compacting(),
             Row::Working if s.outgoing.trail() == Some(agents::PromptState::Resending) => working::resending(),
             Row::Working => {
@@ -1536,8 +1539,21 @@ impl View {
             _ => inner,
         };
 
+        let hovered = view.hovered.clone();
+        let reply = row.turn().filter(|_| !prompt(&row)).map(|turn| t.turns[chat::reply_start(t, turn)].id.clone());
         let element = div()
             .id(SharedString::from(id.clone()))
+            .on_hover({
+                let id = id.clone();
+                move |over, _, cx| {
+                    hovered.update(cx, |h, cx| {
+                        let changed = if *over { h.enter(&id, reply.as_deref()) } else { h.leave(&id) };
+                        if changed {
+                            cx.notify();
+                        }
+                    })
+                }
+            })
             .w_full()
             .flex()
             .justify_center()

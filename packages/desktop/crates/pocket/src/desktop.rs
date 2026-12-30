@@ -1,3 +1,4 @@
+pub(crate) mod alert;
 pub(crate) mod alerts;
 pub(crate) mod caption;
 pub(crate) mod chrome;
@@ -179,7 +180,7 @@ impl Desktop {
         let changes_subs = cx.subscribe_in(&changes, window, Self::on_changes_event);
         let explorer = cx.new(|_| Explorer::new());
         let preview = cx.new(|_| Previews::new());
-        let preview_subs = cx.subscribe(&preview, Self::on_preview_event);
+        let preview_subs = cx.subscribe_in(&preview, window, Self::on_preview_event);
         let explorer_subs = cx.subscribe_in(&explorer, window, Self::on_explorer_event);
         let pr = cx.new(|cx| PrSide::new(window, cx));
         let pr_subs = [cx.subscribe_in(&pr, window, Self::on_pr_event), cx.observe(&pr, |_, _, cx| cx.notify())];
@@ -854,7 +855,8 @@ impl Render for Desktop {
         self.updates.uncover(!self.capturing && self.opening(gate, cx).ready(), window);
         self.sync_view(window, cx);
         self.sync_browser(window, cx);
-        self.sync_videos(window, cx);
+        self.sync_preview_pages(window, cx);
+        theme::set_native_view_behind(self.preview.read(cx).has_native_video());
         self.sync_chat_pages(cx);
         let welcome = self.welcome_view(now, reduce_motion, window, cx);
         // The app isn't built while the welcome or the sign-in covers it, so what animates in it asks for no frames.
@@ -862,7 +864,7 @@ impl Render for Desktop {
         let sign_in = self.sign_in_view(gate, cx);
         let gated = gate != crate::sign_in::Gate::Open;
         // Each screen's top bar holds the caption buttons; the welcome and the sign-in have none, so the strip does.
-        caption::set_strip(caption::HAS_CAPTION && !shown);
+        caption::set_strip(!shown);
         let settings = self.screen == Screen::Settings;
         if settings {
             self.sync_settings(cx);

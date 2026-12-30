@@ -7,19 +7,40 @@ pub(crate) const ICONS: [AppIcon; 3] = [AppIcon::Peek, AppIcon::Iris, AppIcon::C
 pub(crate) struct Artwork {
     pub name: &'static str,
     png: &'static [u8],
+    /// The same at 160px: GPUI has no mipmaps, so the full size drawn small comes out grainy.
+    small: &'static [u8],
 }
 
 pub(crate) fn artwork(icon: AppIcon) -> Artwork {
     match icon {
-        AppIcon::Peek => Artwork { name: "Peek", png: include_bytes!("../../../assets/AppIcon.png") },
-        AppIcon::Iris => Artwork { name: "Iris", png: include_bytes!("../../../assets/AppIconIris.png") },
-        AppIcon::Cutout => Artwork { name: "Cutout", png: include_bytes!("../../../assets/AppIconCutout.png") },
+        AppIcon::Peek => {
+            Artwork { name: "Peek", png: include_bytes!("../../../assets/AppIcon.png"), small: include_bytes!("../../../assets/AppIconSmall.png") }
+        }
+        AppIcon::Iris => {
+            Artwork { name: "Iris", png: include_bytes!("../../../assets/AppIconIris.png"), small: include_bytes!("../../../assets/AppIconIrisSmall.png") }
+        }
+        AppIcon::Cutout => Artwork {
+            name: "Cutout",
+            png: include_bytes!("../../../assets/AppIconCutout.png"),
+            small: include_bytes!("../../../assets/AppIconCutoutSmall.png"),
+        },
     }
 }
 
+type Images = [OnceLock<Arc<Image>>; ICONS.len()];
+
 pub(crate) fn image(icon: AppIcon, side: f32) -> impl IntoElement {
-    static IMAGES: [OnceLock<Arc<Image>>; ICONS.len()] = [const { OnceLock::new() }; ICONS.len()];
-    let image = IMAGES[icon as usize].get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, artwork(icon).png.to_vec())));
+    static IMAGES: Images = [const { OnceLock::new() }; ICONS.len()];
+    draw(&IMAGES, icon, artwork(icon).png, side)
+}
+
+pub(crate) fn small_image(icon: AppIcon, side: f32) -> impl IntoElement {
+    static IMAGES: Images = [const { OnceLock::new() }; ICONS.len()];
+    draw(&IMAGES, icon, artwork(icon).small, side)
+}
+
+fn draw(images: &Images, icon: AppIcon, png: &[u8], side: f32) -> Img {
+    let image = images[icon as usize].get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())));
     img(image.clone()).size(px(side)).flex_none()
 }
 

@@ -347,7 +347,6 @@ impl Desktop {
                 self.store.save();
                 self.settle_quiet(cx);
             }
-            HeaderEvent::ActiveOnly(on) => self.show_active_only(*on, cx),
             HeaderEvent::QuietAfter(after) => {
                 self.store.sections.quiet_after = *after;
                 self.store.save();
@@ -552,6 +551,7 @@ impl Desktop {
         let sidebar = self.sidebar.read(cx);
         let title = crate::desktop::chrome::aside_title(HAS_LIGHTS, self.has_rail(), self.layout, sidebar.lead.at(), sidebar.drawer.open);
         let pages = (!self.has_rail()).then(|| sidebar.rail.clone());
+        let show_counts = !self.store.sections.active_only;
         AsideFrame {
             width: self.aside_width(),
             // The session pane already leaves an 8px gutter beside the docked sidebar.
@@ -562,13 +562,15 @@ impl Desktop {
             body: self.body_frame(&query, cx),
             toggle: title.toggle,
             pages,
+            show_counts,
             by_recency: self.by_recency(),
             trees_by_hand: self.trees_by_hand(),
             rule: title.rule,
             head_pad: crate::desktop::chrome::aside_head_pad(HAS_LIGHTS, self.has_rail(), self.store.appearance.zoom_factor()),
-            tools: self
-                .tools_in_aside(cx)
-                .then(|| Tools { unseen: crate::inbox::count(&self.agents), inbox: Inbox::hung_from(&self.sidebar.read(cx).inbox, cx) }),
+            tools: self.tools_in_aside(cx).then(|| Tools {
+                unseen: if show_counts { crate::inbox::count(&self.agents) } else { 0 },
+                inbox: Inbox::hung_from(&self.sidebar.read(cx).inbox, cx),
+            }),
             new_keys: crate::settings::hint(&crate::actions::StartSession, cx),
             update: self.updates.update.clone(),
             star: self.star.read(cx).visible().then(|| self.star.clone()),
@@ -690,29 +692,21 @@ fn with_sub(label: AnyElement, sub: Option<String>, editing: bool) -> AnyElement
     }
 }
 
-fn with_under(label: AnyElement, under: Option<Under>) -> AnyElement {
-    match under {
-        Some(under) => div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .child(div().min_w_0().line_height(px(18.)).truncate().child(label))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .line_height(px(15.))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(TEXT_3)
-                    .children(under.agent.map(|agent| provider_icon(&agent, 11., TEXT_3)))
-                    .child(div().min_w_0().truncate().child(under.text)),
-            )
-            .into_any_element(),
-        None => label,
-    }
+fn with_under(label: AnyElement, under: Under, trail: Option<Div>, diff: Option<AnyElement>) -> AnyElement {
+    let title = div().flex().items_center().h(px(22.)).gap(px(6.)).child(div().flex_1().min_w_0().line_height(px(18.)).truncate().child(label)).children(trail);
+    let details = div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .line_height(px(15.))
+        .text_size(px(11.))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(TEXT_3)
+        .children(under.agent.map(|agent| provider_icon(&agent, 11., TEXT_3)))
+        .child(div().flex_1().min_w_0().truncate().child(under.text))
+        .children(diff);
+    div().flex().flex_col().min_w_0().child(title).child(details).into_any_element()
 }
 
 #[cfg(test)]

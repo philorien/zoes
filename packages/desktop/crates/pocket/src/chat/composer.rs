@@ -117,7 +117,7 @@ fn guards_stop(clicked_send: Option<&(String, i64)>, agent: &str, now: i64) -> b
 }
 
 /// The text `key` types, if it types any: shortcuts and keys like Enter, Tab or Escape don't.
-fn typed_text(key: &Keystroke) -> Option<String> {
+pub(crate) fn typed_text(key: &Keystroke) -> Option<String> {
     let m = &key.modifiers;
     if m.platform || m.control || m.function {
         return None;
@@ -553,7 +553,7 @@ impl ComposerState {
             (_, _, Some(face)) => self.prompt_box(agent, face, ghost.as_deref(), window, cx).into_any_element(),
             (_, _, None) => div().into_any_element(),
         };
-        let tray = tray.and_then(|t| self.queue_tray(&t, cx));
+        let tray = tray.and_then(|t| Self::queue_tray(t, window, cx));
         let stop = |tasks: &[&chat::ToolCall]| mode == Mode::Prompt && background::stops(agent.chat_only, caps.interrupt, busy, tasks);
         let background =
             matches!(mode, Mode::Prompt | Mode::ViewOnly).then(|| transcript.as_ref().and_then(|t| self.background_tray(&agent.id, t, stop, cx))).flatten();
@@ -620,7 +620,7 @@ impl ComposerState {
             .children(map)
             .children(btw.map(&mut round_top))
             .children(background.map(|t| fade_in(id(format!("chat-background-in:{terminal}")), round_top(t))))
-            .children(tray.map(|t| fade_in(id(format!("chat-queue:{terminal}")), round_top(t))))
+            .children(tray.map(&mut round_top))
             .children(context.map(&mut round_top))
             .children(move_tray.map(&mut round_top))
             .children(sandbox_tray.map(round_top))
@@ -1015,7 +1015,10 @@ impl Desktop {
         }
         // From what was typed: the prompt adds the attached images, which no command's argument holds.
         let words = crate::composer::quotes::stripped(&typed);
-        let slash = chat::slash(&words).map(|(name, arg)| (caps.runs(chat::for_provider(&provider).command(name, arg)), name, arg.to_string()));
+        let slash = chat::slash(&words).map(|(name, arg)| {
+            let kind = chat::kind(chat::for_provider(&provider), self.chats.composer.read(cx).suggest.commands(&agent), name, arg);
+            (caps.runs(kind), name, arg.to_string())
+        });
         if let Some((Kind::Unsupported, name, _)) = slash {
             return self.show_notice(Notice::InChat { agent, icon: "terminal", text: terminal_only_said(&format!("/{name}"), &provider, chat_only) }, cx);
         }

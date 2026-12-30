@@ -24,7 +24,7 @@
 // FIXTURE_INSPECT_MS=<ms> delays each worktree.inspect reply, as git over a big tree does.
 // FIXTURE_NO_AUTOMATIONS=1 sends no automations and no runs, as on a first launch.
 // Voice dictation: voice.check succeeds and voice.stop answers $FIXTURE_VOICE_TEXT (default "Refactor the login handler to use OAuth"),
-// voice.start after $FIXTURE_VOICE_START_MS (default 300). FIXTURE_VOICE=off fails the check as a machine without a Claude.ai login does;
+// voice.start after $FIXTURE_VOICE_START_MS (default 300). FIXTURE_VOICE=off fails the check as a machine without a Claude.ai or ChatGPT login does;
 // FIXTURE_VOICE=fail fails voice.start as a silent microphone does. Each voice op is logged to pocketd-frames-voice.jsonl.
 // FIXTURE_NO_HOSTS=1 leaves out hosts.v1, as a pocketd older than the hosts move, with devbox saved in desktop.json.
 // FIXTURE_HOST_FILES=1 runs devbox's own pocketd on its socket, answering status, the file reads the host finder makes, file writes and git in its
@@ -36,8 +36,13 @@
 // FIXTURE_HOST_BROWSER=1 (with FIXTURE_HOST_AGENTS and FIXTURE_ONE_SIDEBAR) has devbox's agent "search" use the desktop's browser once its chat is on
 // screen, its localhost:5173 being a page only devbox serves, behind a SOCKS port as pocketd's; each answer goes to stdout.
 // FIXTURE_HOST_LOCALS=1 (with FIXTURE_HOST_AGENTS) has devbox's pocketd keep Locals (locals.v1): it lists them and makes, renames and deletes them.
+// FIXTURE_HOST_AUTOMATIONS=1 (with FIXTURE_HOST_AGENTS) has devbox's pocketd run automations (automations.v1): it lists its own and saves, enables, runs and deletes them.
+// =offline drops the link to devbox once it has listed them.
 // FIXTURE_CHAT=host-images (with FIXTURE_ONE_SIDEBAR and FIXTURE_MOVE=moved) gives the session on devbox a chat whose images are only there.
 // FIXTURE_CHAT=host-files (with the same) gives it a chat whose reply links a PDF that is only there.
+// FIXTURE_CHAT=worst-pdfs (with the same) links every PDF of pdfs.ts there instead, in /srv/pdfs, kept as files in <dir>/pdfs so a run can change
+// them; with FIXTURE_SANDBOX, a session's reply on a machine links two too. FIXTURE_HOST_OUTDATED=1 has devbox answer reads as a pocketd from before
+// host.portable.v1, which knows no offset.
 // FIXTURE_HOST_WRITE_FAILS=1 refuses each file written to devbox's attachments folder.
 // FIXTURE_HOST_GH=1 (with FIXTURE_HOST_FILES) gives devbox's app-ios a worktree, app-ios-login on fix/login, whose PR #42 only devbox's
 // `gh` account `work` can see, and app-ios has `work` chosen; its active account, `me`, can't see acme/app-ios.
@@ -112,6 +117,7 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { basename, dirname, join } from "node:path";
+import { PDFS } from "./pdfs";
 import { QUIET } from "./quiet";
 
 // In the order every list shows them, as agents::providers::ALL holds them.
@@ -336,8 +342,28 @@ const subagent = (rows: number): Item[] => [
   { id: "t2", kind: "tool", call: { toolUseId: "tu-big", name: "Agent", detail: { kind: "task", description: "Review every module" }, status: "running" } },
   ...Array.from({ length: rows }, (_, n) => ({ id: `s${n}`, kind: "tool", parentToolUseId: "tu-big", call: { toolUseId: `tu-s${n}`, name: "Read", detail: { kind: "read", path: `src/m${n}.rs` }, status: "ok", durationMs: 10 } })),
 ];
+const HOST_PDFS = process.env.FIXTURE_CHAT === "worst-pdfs" ? join(dir, "pdfs") : undefined;
+if (HOST_PDFS) {
+  mkdirSync(HOST_PDFS, { recursive: true });
+  for (const [name, make] of Object.entries(PDFS)) writeFileSync(join(HOST_PDFS, name), make());
+}
+const hostPdf = (path = "") => (HOST_PDFS && path.startsWith("/srv/pdfs/") ? join(HOST_PDFS, path.slice("/srv/pdfs/".length)) : undefined);
+// What pocketd answers for a file: its size and change, or up to `max` of its bytes from `offset`.
+const fileReply = (path: string, op: { op: string; offset?: number; max?: number }, parts = true) => {
+  const st = statSync(path, { throwIfNoEntry: false });
+  if (op.op === "fs.stat") return st ? { exists: true, dir: false, size: st.size, mtime: Math.floor(st.mtimeMs) } : { exists: false };
+  if (!st) return { ev: "error", error: "no such file" };
+  const from = (parts && op.offset) || 0;
+  const part = readFileSync(path).subarray(from, from + (op.max ?? st.size));
+  return { data: part.toString("base64"), size: st.size, truncated: st.size > from + part.length };
+};
+const worstPdfs = (): Item[] => [
+  { id: "u1", kind: "user", text: "Send me every PDF on this machine." },
+  { id: "a1", kind: "assistant", text: Object.keys(PDFS).map((name) => `[${name}](</srv/pdfs/${name.replace(/[%#?]/g, encodeURIComponent)}>)`).join("\n") },
+  { id: "r1", kind: "result", ok: true, durationMs: 5_300 },
+] as Item[];
 const chatItems = (name: string): Item[] =>
-  /^perf-\d+$/.test(name) ? perf(Number(name.slice(5))) : /^subagent-\d+$/.test(name) ? subagent(Number(name.slice(9))) : JSON.parse(readFileSync(join(import.meta.dir, "chat", `${name}.json`), "utf8").replaceAll("{repo}", join(import.meta.dir, "..", "..")));
+  name === "worst-pdfs" ? worstPdfs() : /^perf-\d+$/.test(name) ? perf(Number(name.slice(5))) : /^subagent-\d+$/.test(name) ? subagent(Number(name.slice(9))) : JSON.parse(readFileSync(join(import.meta.dir, "chat", `${name}.json`), "utf8").replaceAll("{repo}", join(import.meta.dir, "..", "..")));
 const conversation = process.env.FIXTURE_CONVERSATION;
 const firstChat = chatItems(process.env.FIXTURE_CHAT ?? "every-tool-kind");
 const seqs = new Map<string, number>();
@@ -689,7 +715,7 @@ const sandboxHost = (m: SandboxMachine, link: Host["link"]) => {
   const here = () => sandboxOn(m).filter((s) => s.agentId);
   const agent = (s: Sandbox) => ({ ...summaries[0], id: id(s), terminalId: id(s), title: s.prompt ?? "New session", cwd: s.worktree!, provider: s.provider, status: sandboxBusy.has(s) ? "working" : "idle", pinned: false, chatOnly: true, createdAt: now - 14 * 60_000, updatedAt: now - 2 * 60_000 });
   const terminals = () => here().map((s) => ({ id: id(s), cmd: s.provider, args: [], cwd: s.worktree, local: "" }));
-  const said = (s: Sandbox) => [{ id: "asked", kind: "user", text: s.prompt }, { id: "said", kind: "assistant", text: sandboxBusy.has(s) ? "I'm reading the code around it first." : "The redirect now keeps the path you came from. The login tests pass." }, ...(sandboxBusy.has(s) ? [] : [{ id: "done", kind: "result", ok: true, durationMs: 12_000 }])] as Item[];
+  const said = (s: Sandbox) => [{ id: "asked", kind: "user", text: s.prompt }, { id: "said", kind: "assistant", text: sandboxBusy.has(s) ? "I'm reading the code around it first." : "The redirect now keeps the path you came from. The login tests pass." + (HOST_PDFS ? "\n\n[scan-16MB-and-a-byte.pdf](/srv/pdfs/scan-16MB-and-a-byte.pdf)\n[link.pdf](/srv/pdfs/link.pdf)" : "") }, ...(sandboxBusy.has(s) ? [] : [{ id: "done", kind: "result", ok: true, durationMs: 12_000 }])] as Item[];
   const folders = () => [...new Set(here().map((s) => s.folder!))];
   const trees = (repo: string) => [{ path: repo, branch: "main", isMain: true }, ...here().filter((s) => s.folder === repo).map((s) => ({ path: s.worktree!, branch: s.branch ?? "session", isMain: false }))];
   const lists = (send: (msg: object) => void) => {
@@ -757,11 +783,12 @@ const sandboxHost = (m: SandboxMachine, link: Host["link"]) => {
       for (const line of lines.filter(Boolean)) {
         const op = JSON.parse(line);
         const answer = (msg: object) => c.write(JSON.stringify({ id: op.id, ...msg }) + "\n");
-        if (op.op === "status") answer({ ev: "status", status: { hostId: m.hostId, os: "linux", arch: "x64", userHome: SANDBOX_HOME, shell: "/bin/bash", name: m.name, caps: ["exec.v1", "fs.v1"] } });
+        if (op.op === "status") answer({ ev: "status", status: { hostId: m.hostId, os: "linux", arch: "x64", userHome: SANDBOX_HOME, shell: "/bin/bash", name: m.name, caps: ["exec.v1", "fs.v1", "host.portable.v1"] } });
         else if (op.op === "list") answer({ ev: "terminals", items: terminals() });
         else if (op.op === "attach") answer({ ev: "snapshot", cols: 140, rows: ROWS, data: "" });
         else if (op.op === "detach" || op.op === "resize") answer({});
-        else if (op.op === "exec" && h.link.state === "asleep") answer({ ev: "error", error: "asleep" });
+        else if (["exec", "fs.read", "fs.stat"].includes(op.op) && h.link.state === "asleep") answer({ ev: "error", error: "asleep" });
+        else if (["fs.read", "fs.stat"].includes(op.op) && hostPdf(op.path)) answer(fileReply(hostPdf(op.path)!, op));
         else if (op.op === "exec" && op.argv[3] === "worktree") {
           const listed = folders().flatMap(trees).map((t) => `worktree ${t.path}\nHEAD ${"0".repeat(40)}\nbranch refs/heads/${t.branch}\n\n`).join("");
           answer({ ev: "exec", stdout: Buffer.from(listed).toString("base64") });
@@ -992,7 +1019,7 @@ const AUTOMATIONS = [
   { id: "au4", name: "Weekly changelog", prompt: "Draft the changelog from merged pull requests.", provider: "claude", folder: repoPath("marketing"), schedule: { kind: "days", days: [1], time: "10:00" }, enabled: false, nextRunAt: 0 },
   // Made by a session's agent; the session "gone" is not in any scenario, so it reads as closed.
   { id: "au5", name: "Re-run tests on push", prompt: "Run the test suite and report what broke.", provider: "codex", folder: repoPath("app-android"), schedule: { kind: "webhook" }, enabled: true, createdBy: "fix", bound: "fix", webhook: true, webhookUrl: "http://127.0.0.1:47213/hooks/au5" },
-  { id: "au6", name: "Nightly lint sweep", prompt: "Lint the repo and fix what is safe.", provider: "claude", folder: repoPath("app-ios"), schedule: { kind: "days", days: [1, 2, 3, 4, 5], time: "23:00" }, enabled: true, nextRunAt: now + 9 * 60 * MIN, createdBy: "gone", bound: "gone" },
+  { id: "au6", name: "Nightly lint sweep", prompt: "Lint the repo and fix what is safe, then report what is left for a person to decide.\n\nSkip:\n- generated files\n- vendored code\n\nSteps:\n1. Run the linter with its autofix on.\n2. Run the tests; undo any fix that breaks one.\n3. List what is left, by rule.", provider: "claude", folder: repoPath("app-ios"), schedule: { kind: "days", days: [1, 2, 3, 4, 5], time: "23:00" }, enabled: true, nextRunAt: now + 9 * 60 * MIN, createdBy: "gone", bound: "gone" },
 ];
 const ticket = (id: string, title: string, state: string, status: string, ago: number, extra: Record<string, unknown> = {}) =>
   ({ id, number: +id.slice(1), title, prompt: `${title}.`, provider: "claude", folder: repoPath("app-android"), state, order: ago, status, createdAt: now - ago * 2 * MIN, changedAt: now - ago * MIN, ...extra });
@@ -1103,7 +1130,7 @@ const run = (id: string, automationId: string, status: string, ago: number, why:
 const RUNS = [
   run("r1", "au1", "waiting", 8, "Asked to run tests", "Wants to run pnpm test --filter app-android before commenting.", 0, "fix"),
   run("r2", "au3", "running", 3, "Every 2 hours", "Comparing 14 failures against the last 40 runs.", 0, "hook"),
-  run("r3", "au3", "succeeded", 125, "Every 2 hours", "Found 2 flaky tests and filed notes.", 6),
+  run("r3", "au3", "succeeded", 125, "Every 2 hours", "Found 2 flaky tests and filed notes: sync_retries_after_timeout fails 1 run in 9 and hook_survives_restart fails 1 run in 30. Both wait on a fixed sleep, so each now has a note that says which event to wait for instead of the clock.", 6),
   run("r4", "au2", "skipped", 150, "Mac asleep", ""),
   { ...run("r5", "au1", "succeeded", 26 * 60, "Weekdays 09:00", "Reviewed 3 pull requests; 1 needs a second look.", 12), access: "edits", worktree: repoPath("app-android") + "-wt/review-prs" },
   run("r6", "au3", "failed", 26 * 60 + 120, "Every 2 hours", "The test runner exited with status 1.", 2),
@@ -1279,7 +1306,7 @@ const ops = (c: Socket, first: Buffer) => {
         if (process.env.FIXTURE_LOG) appendFileSync(process.env.FIXTURE_LOG.replace(/\.jsonl$/, "-voice.jsonl"), JSON.stringify(op) + "\n");
         const voice = process.env.FIXTURE_VOICE;
         if (op.op === "voice.check")
-          reply(voice === "off" ? { ev: "error", error: "Sign in to Claude Code with a Claude.ai account to use voice" } : { ev: "ok" });
+          reply(voice === "off" ? { ev: "error", error: "Sign in to Claude Code with a Claude.ai account to use voice\nSign in to Codex with ChatGPT to use voice" } : { ev: "ok" });
         else if (op.op === "voice.start")
           setTimeout(() => reply(voice === "fail" ? { ev: "error", error: "No audio detected from microphone." } : { ev: "ok" }), Number(process.env.FIXTURE_VOICE_START_MS ?? 300));
         else if (op.op === "voice.stop") reply({ ev: "ok", text: process.env.FIXTURE_VOICE_TEXT ?? "Refactor the login handler to use OAuth" });
@@ -1327,7 +1354,7 @@ createServer((c) =>
 const hostFile = (path = "") => {
   const name = path.match(/^\/home\/dev\/shots\/(\w+\.png)$/)?.[1];
   const file = path === "/home/dev/out/Q3 report.pdf" ? join(import.meta.dir, "files/q3-report.pdf") : name && join(import.meta.dir, "../../packages/desktop/crates/theme/assets/pixel", name);
-  return file && statSync(file, { throwIfNoEntry: false }) ? readFileSync(file) : undefined;
+  return hostPdf(path) ?? (file && statSync(file, { throwIfNoEntry: false }) ? file : undefined);
 };
 const HOST_FILES: Record<string, string[] | string> = {
   "/": ["etc/", "home/", "opt/"],
@@ -1566,11 +1593,10 @@ if (process.env.FIXTURE_HOST_FILES) {
         const file = hostFile(op.path);
         let gh: ReturnType<typeof hostGh> = null;
         if (op.op === "status" && statusFails > 0) statusFails--, reply({ ev: "error", error: "pocketd is starting" });
-        else if (op.op === "status") reply({ ev: "status", status: { hostId: "devbox", os: "linux", arch: "arm64", userHome: "/home/dev", shell: "/bin/bash", name: "devbox", caps: ["exec.v1", "fs.v1", ...(process.env.FIXTURE_STATS_OLD ? [] : ["stats.v1"])] } });
+        else if (op.op === "status") reply({ ev: "status", status: { hostId: "devbox", os: "linux", arch: "arm64", userHome: "/home/dev", shell: "/bin/bash", name: "devbox", caps: ["exec.v1", "fs.v1", ...(process.env.FIXTURE_STATS_OLD ? [] : ["stats.v1"]), ...(HOST_PDFS && !process.env.FIXTURE_HOST_OUTDATED ? ["host.portable.v1"] : [])] } });
         else if (op.op === "stats") reply({ ev: "stats", stats: statsReading("devbox", !!op.procs) });
         else if (op.op === "fs.list" && Array.isArray(body)) reply({ entries: body.map((n) => hostEntryOf(op.path, n)) });
-        else if (op.op === "fs.read" && file) reply({ data: file.toString("base64"), size: file.length });
-        else if (op.op === "fs.stat" && file) reply({ exists: true, dir: false, size: file.length });
+        else if (["fs.read", "fs.stat"].includes(op.op) && file) reply(fileReply(file, op, !process.env.FIXTURE_HOST_OUTDATED));
         else if (op.op === "fs.read" && typeof body === "string") reply({ data: Buffer.from(body).toString("base64") });
         else if (op.op === "fs.stat") reply({ exists: body !== undefined, dir: Array.isArray(body), size: typeof body === "string" ? body.length : 0 });
         else if (op.op === "fs.mkdir") (HOST_FILES[op.path] ??= []), reply({});
@@ -1674,6 +1700,13 @@ if (process.env.FIXTURE_HOST_AGENTS) {
   const log = process.env.FIXTURE_LOG?.replace(/\.jsonl$/, "-devbox-ws.jsonl");
   const agents: typeof summaries = ONE_SIDEBAR ? [{ ...summaries[0], id: "search", terminalId: "search", cwd: "/home/dev/code/app-android-search", title: process.env.FIXTURE_MOVE === "moved" ? summaries[0].title : "Search sessions on every machine", status: "idle", chatOnly: true }] : [];
   let locals: { id: string; project: string; name: string }[] = [];
+  const HOST_AUTOMATIONS = !!process.env.FIXTURE_HOST_AUTOMATIONS;
+  let hostAutomations: Record<string, unknown>[] = [
+    { id: "au1", name: "Nightly index rebuild", prompt: "Rebuild the search index and report what changed.", provider: "claude", folder: "/home/dev/code/app-ios", schedule: { kind: "days", days: [1, 2, 3, 4, 5], time: "02:00" }, enabled: true, nextRunAt: now + 12 * 60 * MIN },
+  ];
+  let lastHostAutomation = 1;
+  const hostRuns = [run("r1", "au1", "succeeded", 60, "Weekdays 02:00", "Rebuilt 3 shards.", 4)];
+  const automationSnapshot = () => JSON.stringify({ type: "automations", automations: hostAutomations, runs: hostRuns.filter((r) => hostAutomations.some((a) => a.id === r.automationId)) });
   let backThreads = process.env.FIXTURE_BACK_HOST ? [BACK_THREAD] : [];
   movedTo = (path) => {
     agents.push({ ...summaries[0], id: "moved", terminalId: "moved", cwd: path, status: "idle", chatOnly: true });
@@ -1692,10 +1725,12 @@ if (process.env.FIXTURE_HOST_AGENTS) {
         if (f.type === "hello") {
           if (process.env.FIXTURE_HOST_BROWSER && f.caps?.includes("browser.v1")) setTimeout(() => driveFromHost(ws as unknown as Ws), 500);
           devboxSockets.add(ws as unknown as Ws);
-          ws.send(JSON.stringify({ type: "hello.ok", id: f.id, serverId: "devbox", hostname: "devbox", protocolVersion: 3, caps: ["scopes.v1", "summary.v2", "access.v1", "workspace.v1", ...(ONE_SIDEBAR ? ["project-setup.v1"] : []), ...(process.env.FIXTURE_HOST_BROWSER && f.caps?.includes("browser.v1") ? ["browser.v1"] : []), ...(process.env.FIXTURE_REGISTRY ? ["registry.v2"] : []), ...(process.env.FIXTURE_HOST_LOCALS ? ["locals.v1"] : [])], protocol: { min: 3, max: 3 }, scopes: SCOPES, host: { tailnet: false, keepingAwake: true } }));
+          ws.send(JSON.stringify({ type: "hello.ok", id: f.id, serverId: "devbox", hostname: "devbox", protocolVersion: 3, caps: ["scopes.v1", "summary.v2", "access.v1", "workspace.v1", ...(ONE_SIDEBAR ? ["project-setup.v1"] : []), ...(process.env.FIXTURE_HOST_BROWSER && f.caps?.includes("browser.v1") ? ["browser.v1"] : []), ...(process.env.FIXTURE_REGISTRY ? ["registry.v2"] : []), ...(process.env.FIXTURE_HOST_LOCALS ? ["locals.v1"] : []), ...(HOST_AUTOMATIONS ? ["automations.v1"] : [])], protocol: { min: 3, max: 3 }, scopes: SCOPES, host: { tailnet: false, keepingAwake: true } }));
           ws.send(JSON.stringify({ type: "agent.list", agents }));
           if (ONE_SIDEBAR) ws.send(JSON.stringify({ type: "agent.providers", providers: ["claude", "codex", "pi"].map(id => ({ id, available: true })) }));
           if (process.env.FIXTURE_HOST_LOCALS) ws.send(JSON.stringify({ type: "local.list", locals }));
+          if (HOST_AUTOMATIONS) ws.send(automationSnapshot());
+          if (process.env.FIXTURE_HOST_AUTOMATIONS === "offline") setTimeout(() => hostsWs && setLink(hostsWs, "devbox", { state: "retrying", failure: "not_running" }), 500);
           if (process.env.FIXTURE_REGISTRY) ws.send(JSON.stringify({ type: "registry.list", projects: backThreads.map((path) => ({ id: path, path, repo: {} })), tracked: [], settings: registrySettings }));
           // Without worktrees.v1: devbox lists its worktrees but can't delete them.
           const listed = [...hostProjects.filter((p) => p.startsWith("//devbox/")).map((p) => p.slice("//devbox".length)), ...backThreads];
@@ -1737,6 +1772,16 @@ if (process.env.FIXTURE_HOST_AGENTS) {
           if (f.type === "local.delete") locals = locals.filter((l) => l.id !== f.localId);
           ws.send(JSON.stringify({ type: "ack", id: f.id }));
           ws.send(JSON.stringify({ type: "local.list", locals }));
+        }
+        if (HOST_AUTOMATIONS && f.type.startsWith("automation.")) {
+          const { id = `au${++lastHostAutomation}`, ...draft } = f.automation ?? {};
+          if (f.type === "automation.save" && !hostProjects.includes(`//devbox${draft.folder}`)) return ws.send(JSON.stringify({ type: "error", id: f.id, code: "unknown_project", message: "Unknown project" }));
+          if (f.type === "automation.save") hostAutomations = [...hostAutomations.filter((a) => a.id !== id), { ...draft, id, nextRunAt: now + 60 * MIN }];
+          if (f.type === "automation.enable") hostAutomations = hostAutomations.map((a) => (a.id === f.automationId ? { ...a, enabled: f.enabled } : a));
+          if (f.type === "automation.delete") hostAutomations = hostAutomations.filter((a) => a.id !== f.automationId);
+          if (f.type === "automation.run") hostRuns.unshift(run(`r${hostRuns.length + 1}`, f.automationId, "running", 0, "Run now", ""));
+          ws.send(JSON.stringify({ type: "ack", id: f.id }));
+          ws.send(automationSnapshot());
         }
         if (f.type === "agent.create") {
           const { project, provider, prompt, checkout, fork } = f.spec;
@@ -2629,8 +2674,9 @@ Bun.serve({
       if (f.type === "agent.commands") {
         const commands = [
           { name: "review", description: "Review a pull request", argumentHint: "<pr>" },
-          { name: "release-notes", description: "Draft release notes from the merged pull requests" },
+          { name: "release-notes", description: "Draft release notes from the merged pull requests", scope: "project", path: ".claude/skills/release-notes/SKILL.md" },
           { name: "goal", description: "Set a goal — keep working until the condition is met" },
+          { name: "imagegen", description: "Generate or edit images", scope: "machine", path: "~/.codex/skills/imagegen/SKILL.md" },
           {
             name: "auto-mode-setup",
             description: "Set up auto mode",
@@ -2640,7 +2686,12 @@ Bun.serve({
         ws.send(JSON.stringify({ type: "agent.commands", id: f.id, agentId: f.agentId, commands }));
       }
       if (f.type === "skills.list") {
-        const commands = [{ name: "ship", description: "Commit the changes and open a PR" }];
+        const commands = [
+          { name: "ship", description: "Commit the changes and open a PR", scope: "project", path: ".claude/skills/ship/SKILL.md" },
+          { name: "review", description: "Review a pull request", scope: "machine", path: "~/.claude/skills/review/SKILL.md" },
+          { name: "imagegen", description: "Generate or edit images", scope: "machine", path: "~/.codex/skills/imagegen/SKILL.md" },
+          { name: "figma:use", description: "Read a Figma file", scope: "plugin", path: "~/.claude/plugins/figma/skills/use/SKILL.md" },
+        ];
         ws.send(JSON.stringify({ type: "skills.list", id: f.id, provider: f.provider, account: f.account, project: f.project, commands }));
       }
       if (f.type === "agent.mcp") {

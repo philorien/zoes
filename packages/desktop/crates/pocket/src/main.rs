@@ -136,6 +136,9 @@ fn main() {
         cx.bind_keys(actions::keymap(&store.keys, &store.added));
         cx.bind_keys(keys::bindings());
         cx.on_action(|_: &actions::Quit, cx| cx.quit());
+        if cfg!(target_os = "linux") {
+            desktop::alert::init(cx);
+        }
         // Names the app to the OS's notifications: unset, Linux labels banners with the binary's name, and Windows, with no
         // package identity to fall back on, shows none. macOS takes both from the bundle.
         cx.set_app_identity(channel::bundle_id(), "Zoes");

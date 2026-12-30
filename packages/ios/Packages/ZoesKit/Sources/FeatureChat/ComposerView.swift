@@ -507,7 +507,10 @@ struct ComposerView: View {
 
     /// Text as the editor draws it: chips are mono, and wrap sooner than plain text.
     private func sizer(_ text: String) -> Text {
-        if #available(iOS 26, macOS 26, *) { return Text(PromptEditor.styled(AttributedString(text))) }
+        if #available(iOS 26, macOS 26, *), text.contains("/") || text.contains("@") || text.contains("`") {
+            // Links change color and underline only. Detect them once in the visible editor.
+            return Text(PromptEditor.styled(text, includingLinks: false))
+        }
         return Text(text)
     }
 
@@ -642,6 +645,7 @@ private struct QueueSlot: View {
             QueueTray(
                 sends: queued, paused: session.outgoing.paused(session.transcript), canSteer: canSteer,
                 resume: { store.resume() }, steer: { store.steerQueued($0) }, edit: { store.editQueued($0) }, remove: { store.removeQueued($0) })
+                .id(store.agentId)
         }
     }
 }

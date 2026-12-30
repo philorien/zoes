@@ -1,5 +1,5 @@
 use super::fold::{self, Fold};
-use super::more::{More, ShelfFrame};
+use super::more::{QuietRows, ShelfFrame};
 use super::rail::{Rail, bottom_bar};
 use super::reorder::{DragRow, List, Size};
 use super::row_details::Under;
@@ -44,7 +44,7 @@ pub(crate) struct ProjectFrame {
     pub(crate) section: Section,
     pub(crate) manual: bool,
     pub(crate) rows: Vec<TreeFrame>,
-    pub(crate) more: More,
+    pub(crate) quiet: Option<QuietRows>,
 }
 
 #[derive(PartialEq)]
@@ -220,6 +220,7 @@ pub(crate) struct AsideFrame {
     pub(crate) toggle: Option<RailToggle>,
     /// The page buttons, in a bar under the list; `None` where the rail holds them.
     pub(crate) pages: Option<Entity<Rail>>,
+    pub(crate) show_counts: bool,
     /// Rows are listed by recency, so dragging one doesn't reorder them.
     pub(crate) by_recency: bool,
     pub(crate) trees_by_hand: bool,
@@ -350,10 +351,10 @@ impl Sidebar {
             .children(card)
     }
 
-    fn card_for(&self, f: &TreeFrame, reduce_motion: bool) -> Option<Div> {
+    fn card_for(&self, f: &TreeFrame, reduce_motion: bool, exact_diff: Option<(usize, usize)>) -> Option<Div> {
         self.hover.shows(&f.key).zip(f.card.as_ref()).map(|(fades, card)| {
             let slide = self.hover.slide().filter(|_| !reduce_motion);
-            tree_card::hung(f.label.clone(), f.tip.clone(), card, fades && !reduce_motion, slide)
+            tree_card::hung(f.label.clone(), f.tip.clone(), card, exact_diff, fades && !reduce_motion, slide)
         })
     }
 
@@ -398,20 +399,31 @@ impl Sidebar {
         };
         let key = f.key.as_str();
         let mark = Self::tree_mark(f);
-        let label = with_under(with_sub(self.name(f, rf, cx), f.sub.clone(), self.renaming(key)), f.under.clone());
+        let label = with_sub(self.name(f, rf, cx), f.sub.clone(), self.renaming(key));
         let open = rf.menu.as_ref().is_some_and(|m| m.menu == menu) || self.hover.on(key);
         let button = menu_button(key, menu.clone(), rf.menu.as_ref(), f.renames, Self::send, cx);
         let age = f.age.clone().map(|age| div().flex_none().text_size(px(ui::SIDEBAR_META_TEXT)).text_color(TEXT_3).child(age).into_any_element());
-        let trail = if worktree {
-            let diff = f.diff.map(|(added, removed)| {
+        let abbreviated = f.diff.filter(|&counts| f.under.is_some() && compact_diff(counts, rf.width - rf.right_pad));
+        let diff = f.diff.map(|(added, removed)| {
+            let counts = if abbreviated.is_some() {
+                ui::meta_diff(short_count(added), short_count(removed), ui::SIDEBAR_META_TEXT)
+            } else {
                 ui::meta_diff(added, removed, ui::SIDEBAR_META_TEXT)
-                    .id(id(format!("aside-diff:{key}")))
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SidebarEvent::OpenChanges)))
-                    .into_any_element()
-            });
-            Some(ui::row_trail(beside(diff, age), vec![button], open))
-        } else {
-            (f.menus || age.is_some()).then(|| ui::row_trail(age, vec![button], open))
+            };
+            let select = SidebarEvent::SelectTree { project: f.project.clone(), tree: Some(f.key.clone()) };
+            counts
+                .id(id(format!("aside-diff:{key}")))
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(select.clone());
+                    cx.emit(SidebarEvent::OpenChanges);
+                }))
+                .into_any_element()
+        });
+        let trail = |mark: Option<AnyElement>| (worktree || f.menus || mark.is_some()).then(|| ui::row_trail(mark, vec![button], open));
+        let (label, trail) = match f.under.clone() {
+            Some(under) => (with_under(label, under, trail(age), diff), None),
+            None => (label, trail(beside(diff, age))),
         };
         let glyph = if worktree { WORKTREE_ICON } else { LOCAL_ICON };
         let (target, path, renames, kind) = (f.project.clone(), f.key.clone(), f.renames, f.kind);
@@ -438,7 +450,7 @@ impl Sidebar {
             Some(ix) => self.holds(row, List::Trees(list.to_string()), ix, true, cx),
             None => row,
         };
-        Self::with_card(row, key, self.card_for(f, rf.reduce_motion), cx).into_any_element()
+        Self::with_card(row, key, self.card_for(f, rf.reduce_motion, abbreviated), cx).into_any_element()
     }
 
     /// `p`'s block, item `at` of its section's. The last block in a box drops its rows' bottom pad, so the box's own padding is all that sits under them.
@@ -461,7 +473,12 @@ impl Sidebar {
         }
         buttons.push(menu_button(path, menu.clone(), rf.menu.as_ref(), false, Self::send, cx));
         let setup = p.setting_up.then(|| ui::busy(id(format!("aside-setup:{path}")), i18n::t("Setting up…")).into_any_element());
-        let mark = setup.or_else(|| p.rolled.and_then(|(s, n)| ui::tally(id(format!("aside-roll:{path}")), s, n)));
+        let mark = setup.or_else(|| {
+            p.rolled.and_then(|(s, n)| {
+                let id = id(format!("aside-roll:{path}"));
+                if rf.show_counts { ui::tally(id, s, n) } else { ui::indicator(id, Some(s)) }
+            })
+        });
         let trail = ui::row_trail(mark, buttons, rf.menu.as_ref().is_some_and(|m| m.menu == menu) || self.hover.on_project(path));
         let (target, git, shelved) = (path.to_string(), p.git, p.section == Section::Quiet);
         let collapsed = git && !p.open && rf.menu.is_none();
@@ -549,7 +566,7 @@ impl Sidebar {
             Lane::Idle => ui::State::Idle(0, 0),
         };
         let mark = ui::indicator(("aside-lane-mark", at), Some(state)).unwrap_or_else(|| icon("state-idle", 13., TEXT_4).into_any_element());
-        let name = div().flex().items_center().gap(px(8.)).child(i18n::t(lane_name(lane))).child(ui::group_count(l.count));
+        let name = div().flex().items_center().gap(px(8.)).child(i18n::t(lane_name(lane))).when(rf.show_counts, |d| d.child(ui::group_count(l.count)));
         let head = ui::section_head(("aside-lane", at), mark, name, l.open, None, false)
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(SidebarEvent::ToggleLane(lane))));
         let rows: Vec<AnyElement> = l.rows.iter().map(|r| self.tree_row(r, None, "", rf, cx)).collect();
@@ -670,7 +687,7 @@ impl Sidebar {
                     .items_center()
                     .gap(px(8.))
                     .child(ui::section_label(i18n::t("Other")))
-                    .child(ui::group_count(rows.len())),
+                    .when(rf.show_counts, |d| d.child(ui::group_count(rows.len()))),
             )
         });
         let rows = self.tracks(List::Projects(Section::Other), div().id("rows")).px(px(BOX_PAD)).flex().flex_col().gap(px(1.)).children(rows);
@@ -701,7 +718,7 @@ impl Sidebar {
             .child(ui::section_label(i18n::t("Chats")))
             .child(chevron)
             .children(roll)
-            .when(!open && s.count > 0, |d| d.child(ui::group_count(s.count)))
+            .when(rf.show_counts && !open && s.count > 0, |d| d.child(ui::group_count(s.count)))
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SidebarEvent::ToggleScratch)));
         let new = icon_button_sized("aside-scratch-new", "plus", 22., TEXT_3)
             .rounded(px(6.))
@@ -1023,13 +1040,26 @@ impl ProjectFrame {
     }
 
     fn open_height(&self) -> f32 {
-        rows_height(&self.rows) + self.more.height()
+        rows_height(&self.rows) + self.quiet.as_ref().map_or(0., QuietRows::height)
     }
 }
 
 /// `rows` drawn `room` taller than they are, or shorter: the box round them follows a project carried in or out.
 fn roomy(rows: impl IntoElement, room: f32) -> Div {
     div().child(rows).when(room > 0., |d| d.pb(px(room))).when(room < 0., |d| d.mb(px(room)))
+}
+
+fn compact_diff((added, removed): (usize, usize), width: f32) -> bool {
+    ui::meta_diff_width(added, removed, ui::SIDEBAR_META_TEXT) > width / 3.
+}
+
+fn short_count(n: usize) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..10_000 => format!("{}k", (n as f64 / 100.).round() / 10.),
+        10_000..999_500 => format!("{}k", (n as f64 / 1_000.).round()),
+        _ => format!("{}M", (n as f64 / 100_000.).round() / 10.),
+    }
 }
 
 /// Two trail marks as one: `first`, then `second` after it, or whichever of them there is.
@@ -1042,7 +1072,16 @@ fn beside(first: Option<AnyElement>, second: Option<AnyElement>) -> Option<AnyEl
 
 #[cfg(test)]
 mod tests {
-    use super::{Lead, lead};
+    use super::{Lead, compact_diff, lead, short_count};
+
+    #[test]
+    fn large_diffs_leave_room_for_the_model_in_a_narrow_sidebar() {
+        assert!(!compact_diff((862, 31), 240.));
+        assert!(!compact_diff((12_512, 3_658), 272.));
+        assert!(compact_diff((12_512, 3_658), 240.));
+        assert_eq!([0, 31, 1_000, 3_658, 9_999, 12_512].map(short_count), ["0", "31", "1k", "3.7k", "10k", "13k"]);
+        assert_eq!([999_499, 999_500, 1_250_000].map(short_count), ["999k", "1M", "1.3M"]);
+    }
 
     #[test]
     fn a_status_takes_the_leading_slot_on_any_machine_else_an_other_machines_icon_else_the_pr_or_branch() {

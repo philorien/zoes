@@ -61,6 +61,7 @@ type Host struct {
 	// LoginEnv is the user's shell environment, for git.
 	LoginEnv func() []string
 	Sched    mcp.Schedules
+	Tickets  mcp.Board
 	// Hosts runs the sessions on linked hosts; nil links none.
 	Hosts *hosts.Manager
 	Envs  mcp.Environments
@@ -157,6 +158,11 @@ func (h *Host) Run(ctx context.Context, e orch.Effect) (map[string]any, error) {
 			if err := launch.ValidSwitch(p.Handoff.Provider, p.Handoff.Model, ""); err != nil {
 				return nil, err
 			}
+		}
+		if err := a.Wake(); err != nil {
+			return nil, err
+		}
+		if p.Handoff != nil {
 			driver, ok := a.Driver().(interface {
 				Handoff(context.Context, proto.ChatHandoff, string, func()) error
 			})
@@ -663,6 +669,10 @@ func outsideGit(f registry.File, cwd string) bool {
 }
 
 func (h *Host) Schedules() mcp.Schedules { return h.Sched }
+
+func (h *Host) Board() mcp.Board { return h.Tickets }
+
+func (h *Host) ProjectFile() registry.File { return h.Projects.Load() }
 
 func (h *Host) Environments() mcp.Environments { return h.Envs }
 

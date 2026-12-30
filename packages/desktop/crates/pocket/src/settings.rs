@@ -1578,7 +1578,10 @@ impl Desktop {
     pub(crate) fn shortcut_record_hook(cx: &mut Context<Self>) -> Subscription {
         let desktop = cx.entity().downgrade();
         // Ahead of the keymap, so ⌘K becomes the new keys instead of opening the palette.
-        cx.intercept_keystrokes(move |ev, _, cx| {
+        cx.intercept_keystrokes(move |ev, window, cx| {
+            if window.has_active_prompt() {
+                return;
+            }
             let taken = desktop.update(cx, |d, cx| {
                 let shown = d.screen == Screen::Settings;
                 d.settings.update(cx, |s, cx| s.record_shortcut(&ev.keystroke, shown, cx))
@@ -1845,6 +1848,7 @@ mod tests {
     const UNTRANSLATED: &[&str] = &[
         "English",
         "简体中文",
+        "한국어",
         "Zoes Cloud",
         "Antigravity",
         "Bing",
